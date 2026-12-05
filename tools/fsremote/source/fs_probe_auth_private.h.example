@@ -1,0 +1,17 @@
+#pragma once
+
+// Copy this file to `fs_probe_auth_private.h` and set your own token before building.
+//
+// The token gates the FS-side commands in this tool (see README.md). It is a
+// per-deployment value and is deliberately NOT committed: a token compiled into a
+// published binary is a token everyone has. Generate your own, keep it out of git,
+// and keep the matching client-side copy out of the repository too.
+//
+// Build:
+//   cp source/fs_probe_auth_private.h.example source/fs_probe_auth_private.h
+//   $EDITOR source/fs_probe_auth_private.h
+//
+// Long random ASCII, quoted as a C string below. The comparison is exact and
+// length-sensitive; the client sends `AUTH <token>` over the control port.
+
+#define NBE_FS_PROBE_TOKEN "REPLACE-WITH-YOUR-OWN-TOKEN"
