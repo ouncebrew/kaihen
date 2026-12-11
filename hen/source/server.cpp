@@ -206,8 +206,9 @@ void HenServer::stepBetweenRequests() {
     }
     stepPluginAction();
     stepReloadPlugins();
-    // PM can wait for Loader while an action holds the gate, so PM is not asked then.
-    if (!launcher_.busy() && !reloader_.busy()) {
+    // PM can wait for Loader while an action or game arming holds the gate, so
+    // PM is not asked then.
+    if (!launcher_.busy() && !reloader_.busy() && !game_.holdsLoader()) {
         publishApplication();
     }
     if (!launcher_.ownsGate() && layeredfs_.step()) {
