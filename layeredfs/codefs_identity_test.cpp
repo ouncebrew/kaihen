@@ -118,10 +118,18 @@ int main() {
     assert(identity.status == CodeFsIdentityStatus::Success);
     assert(identity.program_id == switch1_game && file.released);
 
-    // System programs stay native.
+    // System programs get a view too, such as creport.
     resetFile();
-    const uint64_t system_program = 0x010000000000100dull;
+    const uint64_t system_program = 0x0400000000000036ull;
     std::memcpy(file.bytes + 0x90, &system_program, sizeof(system_program));
+    identity = readCodeFsIdentity(&file, methods);
+    assert(identity.status == CodeFsIdentityStatus::Success);
+    assert(identity.program_id == system_program && file.released);
+
+    // Data and other IDs stay native.
+    resetFile();
+    const uint64_t data_title = 0x0200000000010000ull;
+    std::memcpy(file.bytes + 0x90, &data_title, sizeof(data_title));
     identity = readCodeFsIdentity(&file, methods);
     assert(identity.status == CodeFsIdentityStatus::UnsupportedProgram);
     assert(identity.program_id == 0 && file.released);

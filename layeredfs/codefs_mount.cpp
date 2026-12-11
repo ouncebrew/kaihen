@@ -97,10 +97,12 @@ void scanPatchRoot(void* sd_filesystem,
 }
 
 bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id) {
-    // The folder is named after the program ID with its last three hex
+    // A game's folder is named after the program ID with its last three hex
     // digits cleared, as contentsFolderId in storage_bindings.cpp names it.
-    if (!isApplicationProgramId(program_id)) return false;
-    const uint64_t base_id = program_id & ~0xfffull;
+    // A system program's is its whole ID (contents/0400000000000036).
+    if (!isCodeFsProgramId(program_id)) return false;
+    const uint64_t base_id = isApplicationProgramId(program_id)
+        ? program_id & ~0xfffull : program_id;
     size_t position = 0;
     for (size_t index = 0; PathPrefix[index]; index++) {
         path[position++] = PathPrefix[index];
@@ -336,6 +338,7 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
     // Switch 2 games run with 04 program IDs.
     uint64_t module_size = 0;
     const bool module = add_module && (requested_program_id >> 56) == 0x04 &&
+        isApplicationProgramId(requested_program_id) &&
         sdFileSize(sd_filesystem, file_methods, AttachModulePath, &module_size);
     if (!has_mods && !module) {
         return {CodeFsMountStatus::NativeOnly,

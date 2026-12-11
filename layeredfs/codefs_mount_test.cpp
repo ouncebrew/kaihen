@@ -445,13 +445,15 @@ int main() {
 
     patch_folder_exists = false;
     loose_folder_exists = true;
-    // A system program's policy keeps the native CodeFS.
+    // A system program's policy under a game's requested ID keeps the native
+    // CodeFS.
     const uint64_t system_id = 0x010000000000100dull;
     std::memcpy(policy + 0x90, &system_id, sizeof(system_id));
     result = prepareCodeFsMount(&native_fs, &sd_fs, program_id, file_methods,
                                 directory_methods, &workspace);
     assert(result.status == CodeFsMountStatus::NativeOnly);
-    assert(result.identity_status == CodeFsIdentityStatus::UnsupportedProgram);
+    assert(result.identity_status ==
+           CodeFsIdentityStatus::RequestedProgramMismatch);
     assert(workspace.view_count == 0);
 
     const uint64_t other_native_id = 0x0400000000017001ull;
