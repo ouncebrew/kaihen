@@ -90,7 +90,7 @@ class GameArm {
         /// A game's code mount whose content attributes HEN does not
         /// handle. HEN releases Loader so that the game starts natively.
         UnsupportedGame = 2,
-        /// A Switch 1 game's code mount (01 ID, no content attributes).
+        /// A Switch 1 game's code mount (01 ID, content attributes 0 or 1).
         /// HEN has LayeredFS serve nx-hbloader as the game's rtld, then
         /// releases Loader.
         Switch1Game = 3,
@@ -177,6 +177,7 @@ class GameArm {
     bool capture_pending_ = false;
     u32 capture_attempts_ = 0;
     u64 capture_next_tick_ = 0;
+    u64 process_wait_deadline_ = 0;
     Result recovery_primary_result_ = 0;
     State recovery_target_ = State::Fault;
     Result last_restore_result_ = 0;

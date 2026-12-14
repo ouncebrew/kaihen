@@ -59,6 +59,9 @@ constexpr u64 InputSampleIntervalNs = 50000000;
 /// How long Loader stays parked for a game's second code mount. It never
 /// comes when Loader was parked between the two.
 constexpr u64 SecondMountWaitNs = 5000000000;
+/// Maximum time waitForProcess waits for a launched title (active_title_ != 0)
+/// to materialize in PM before treating CreateProcess as failed and resetting.
+constexpr u64 ProcessWaitTimeoutNs = 15000000000ull;
 
 /// Switch 2 games and Switch 2 Editions (04 IDs) and Switch 1 games (01).
 bool isApplicationProgram(u64 program_id) {
@@ -429,6 +432,7 @@ Result GameArm::openPackage() {
     active_title_ = 0;
     active_storage_ = 0;
     capture_pending_ = false;
+    process_wait_deadline_ = 0;
     gate_failure_step_ = 0;
     step_started_ = false;
     before_step_count_ = 0;
@@ -516,10 +520,12 @@ Result GameArm::inspectGameRequest(const u8 request[ounce::LoaderRequestSize],
     }
     title = arguments.program_id;
     storage = arguments.storage_id;
-    if (arguments.content_attributes == GameAttributes) {
+    if ((title >> 56) == 0x04 &&
+        arguments.content_attributes == GameAttributes) {
         kind = GameRequest::Game;
     } else if ((title >> 56) == 0x01 &&
-               arguments.content_attributes == Switch1CodeAttributes) {
+               (arguments.content_attributes == Switch1CodeAttributes ||
+                arguments.content_attributes == GameAttributes)) {
         kind = GameRequest::Switch1Game;
     } else {
         kind = GameRequest::UnsupportedGame;
@@ -732,7 +738,24 @@ Result GameArm::waitForProcess() {
     Result rc = active_title_ ? pmdmntGetProcessId(&pid, active_title_)
                               : pmdmntGetApplicationProcessId(&pid);
     if (rc == ProcessNotFound) {
-        if (capture_pending_ && !overrideButtonHeld()) state_ = State::OpenPackage;
+        if (capture_pending_ && !overrideButtonHeld()) {
+            state_ = State::OpenPackage;
+        } else if (active_title_ && process_wait_deadline_ &&
+                   armGetSystemTick() >= process_wait_deadline_) {
+            // Loader aborted CreateProcess, so no process will ever appear.
+            // Clear any armed Switch 1 homebrew ID and donor state so later
+            // launches are not stuck.
+            if (published_homebrew_program_) R_TRY(publishHomebrewProgram(0));
+            if (package_) package_->close();
+            if (published_donor_object_) R_TRY(publishCodeFsDonor(0));
+            package_.reset();
+            mount_.reset();
+            gate_.reset();
+            allow_bridge_process_ = false;
+            process_wait_deadline_ = 0;
+            status_.phase = HenGamePhase_OpeningPackage;
+            state_ = State::OpenPackage;
+        }
         return 0;
     }
     if (R_FAILED(rc) || !pid) {
@@ -774,6 +797,17 @@ Result GameArm::capturePolicy() {
     }
     if (R_FAILED(rc)) return rc;
     if (program_id != active_title_) return UnexpectedState;
+
+    // Only Switch 2 (04) programs carry a Switch 2 RSA-3072 ACID suitable for
+    // /kaihen/bin/game/exefs.nsp. Because fsp-srv does not reject
+    // GameAttributes=1 on non-GameCard Switch 1 mounts, skip capture on 01
+    // titles so the saved donor policy is never poisoned with a Switch 1 ACID.
+    if ((active_title_ >> 56) != 0x04) {
+        trace_.write(GameTracePoint_PolicyCaptureFailed, UnexpectedState, 0);
+        status_.phase = HenGamePhase_WaitingForExit;
+        state_ = State::WaitExit;
+        return 0;
+    }
 
     const u64 now = armGetSystemTick();
     if (capture_next_tick_ && now < capture_next_tick_) return 0;
@@ -879,6 +913,9 @@ Result GameArm::restoreGate(Result result, State on_success) {
 void GameArm::resumeAfterRestore(State target) {
     if (target == State::WaitProcess) {
         status_.phase = HenGamePhase_WaitingForProcess;
+        process_wait_deadline_ = active_title_
+            ? armGetSystemTick() + armNsToTicks(ProcessWaitTimeoutNs)
+            : 0;
     }
     state_ = target;
 }
