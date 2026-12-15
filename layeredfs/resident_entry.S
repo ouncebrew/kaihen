@@ -79,6 +79,55 @@ layeredfs_open_entry layeredfsOpenCurrentEntry, layeredfsOpenCurrentContinuation
 layeredfs_open_entry layeredfsOpenProgramEntry, layeredfsOpenProgramContinuation
 layeredfs_open_entry layeredfsOpenIndexedEntry, layeredfsOpenIndexedContinuation
 
+/* fsp-pr RegisterProgram, hooked at its second instruction: PACIBSP has
+ * already run, so the stack is free to use, but x0-x7 still hold the call's
+ * arguments and FS needs every one of them back. The ninth argument, the
+ * flag, is on the caller's stack: AAPCS puts it at the entry SP, which is
+ * 96 bytes above this frame. Ghidra inferred that argument from a stack
+ * load rather than from a symbol, so it is recorded for what it is worth
+ * and nothing depends on it.
+ */
+.section .text.layeredfs_register_program_entry, "ax", %progbits
+.balign 4
+.global layeredfsRegisterProgramEntry
+.type layeredfsRegisterProgramEntry, %function
+layeredfsRegisterProgramEntry:
+    bti jc
+    stp x29, x30, [sp, #-96]!
+    mov x29, sp
+    /* The frame at sp+16 is a RegisterProgramFrame (register_override.hpp):
+     * x0 to x8 as FS was entered, then the flag, which arrives on the stack.
+     * The dispatch may replace x4 to x7 in this frame, and the restores
+     * below then pass the replacement on to FS. */
+    stp x0, x1, [sp, #16]
+    stp x2, x3, [sp, #32]
+    stp x4, x5, [sp, #48]
+    stp x6, x7, [sp, #64]
+    str x8, [sp, #80]
+    ldrsb x16, [x29, #96]
+    str x16, [sp, #88]
+    add x0, sp, #16
+    resident_enter
+    bl layeredfsRegisterProgramDispatch
+    resident_leave
+    ldp x0, x1, [sp, #16]
+    ldp x2, x3, [sp, #32]
+    ldp x4, x5, [sp, #48]
+    ldp x6, x7, [sp, #64]
+    ldr x8, [sp, #80]
+    ldp x29, x30, [sp], #96
+    ldr x16, layeredfsRegisterProgramContinuation
+    br x16
+.size layeredfsRegisterProgramEntry, . - layeredfsRegisterProgramEntry
+
+.section .data.layeredfs_register_program, "aw", %progbits
+.balign 8
+.global layeredfsRegisterProgramContinuation
+layeredfsRegisterProgramContinuation: .quad 0
+/* The override table's page, staged the same way before the hook is armed. */
+.global layeredfsRegisterOverrideTable
+layeredfsRegisterOverrideTable: .quad 0
+
 /* The retire hook is entered only when the native reference count reaches
  * zero.
  * x0 still holds the original wrapper pointer needed by the displaced load.

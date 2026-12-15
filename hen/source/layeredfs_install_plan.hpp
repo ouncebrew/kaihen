@@ -29,6 +29,7 @@
 #include "layeredfs_trigger.hpp"
 #include "layeredfs_service_catalog.hpp"
 #include "../../common/hen_reload.h"
+#include "../../layeredfs/register_override.hpp"
 
 struct LayeredFsInstallPlan {
     LayeredFs::QualifiedFsImage image;
@@ -39,6 +40,9 @@ struct LayeredFsInstallPlan {
     u64 expected_heap_size;
     u64 codefs_binding_table;
     u64 romfs_binding_table;
+    /// The main.npdm FS access overrides' page. Zero when the plan carries no
+    /// RegisterProgram hook.
+    u64 register_override_table;
     u64 sd_interface;
     u8 tail_bytes[LayeredFs::TailImageSize];
 };
@@ -117,6 +121,7 @@ class LayeredFsInstallation {
     bool mappedVerified() const;
     bool forwardingActive() const;
     bool memoryChannelSafe() const;
+
     /// True once a failed publication or retirement stopped new views.
     bool publicationDisabled() const { return publication_disabled_; }
     u64 prepareStep() const;
@@ -179,6 +184,7 @@ class LayeredFsInstallation {
     LayeredFs::InstalledHooks tail_hooks_ = {};
     LayeredFs::MappedHooks mapped_hooks_ = {};
     LayeredFs::OpenHooks open_hooks_ = {};
+    LayeredFs::RegisterProgramHooks register_hooks_ = {};
     LayeredFs::CodeFsHooks codefs_hooks_ = {};
     FsFileSystem sd_ = {};
     /// The tables of the embedded tail and built-in resident images.
