@@ -38,7 +38,8 @@ The system checks the signature in `main.npdm`, so the game's own is used
 and cannot be removed. A `main.npdm` in `exefs/` replaces it only if its
 ACID and ACI0 are the same as the game's. Such a file can only change the
 fields before them, like the main thread's stack size. One in `exefs.nsp`
-is ignored.
+is ignored. The FS access in a `main.npdm` is handled separately, under
+"FS access from `main.npdm`" below.
 
 Patches named by build ID work as in Atmosphère:
 
@@ -171,6 +172,43 @@ name, a member of `exefs.nsp`, and the native file (`codefs_view.cpp`).
 `main.npdm` comes from the game, because Loader checks its signature. A
 loose one is taken only when its ACID and ACI0 are the native file's
 (`signed_policy.cpp`).
+
+### FS access from `main.npdm`
+
+fsp-pr's RegisterProgram receives the FS access of a title: the FS sections
+of its ACI0 and ACID. When a title's code is mounted, the resident reads
+`/kaihen/contents/<ID>/exefs/main.npdm` and remembers the FS access it names;
+the registration that follows is given those blocks in place of Loader's
+(`register_override_capture.cpp`). The code the title runs is still the game's
+or the system title's own, so this changes what the title may open, not what it
+executes.
+
+- The blocks are used only if they pass the checks FS's own constructor
+  applies to them, and the file's ACI0 names the folder's program ID. Any
+  other file is refused, and its title keeps Loader's FS access.
+- Both key sizes are read. ACID opens with a signature and a public key, and
+  the body that names the FS access follows them, so it sits at +0x200 in a
+  Switch 1 title's file (2048-bit) and at +0x300 in a Switch 2 one
+  (3072-bit). Most game `main.npdm` files are the first shape.
+- The signature check does not cover this. Any `main.npdm` in the folder
+  decides the FS access its title gets, so a file from an untrusted source
+  can widen what that title may open. Put only files you trust in
+  `/kaihen/contents`.
+- A title that registers before LayeredFS is installed keeps Loader's FS
+  access, and so does every title whose file is refused.
+- Adding, editing or deleting one of these files takes effect at that title's
+  next launch. HEN is not reloaded and nothing is scanned in the background:
+  the file is read when the title's code is, each time it launches.
+- It has to be read there. PM registers a title's FS access while it creates
+  the process, before the creation event HEN holds launches on, so HEN hears
+  about a launch too late to change what that title was registered with. Loader
+  mounts the title's code earlier in the same CreateProcess, and the resident
+  is already reading this file there for the check above, so the FS access is
+  taken from that read and kept in FS's heap until the registration asks for it
+  a moment later. Entries are written with the title's program ID last, so a
+  registration reads a finished entry or none.
+- A refused file is not reported anywhere: its title simply keeps Loader's FS
+  access. Nothing on the card records what was made of each file.
 
 Switch 2's Loader loads `subsdk0`, `subsdk1` and so on up to the first one
 that is missing, so a module in a later slot would never load. The view
