@@ -22,7 +22,8 @@
 #   make -f release/Makefile RELEASE_ZIP=FILE \
 #       HBLOADER_URL=... HBLOADER_COMMIT=... HBMENU_URL=... HBMENU_COMMIT=... \
 #       OUNCESHELL_URL=... OUNCESHELL_COMMIT=... VERSION=...
-# VERSION is the release's version, for kaihen/system.json.
+# VERSION is the release's version, for kaihen/system.json and creport's
+# reports.
 DEVKITPRO ?= /opt/devkitpro
 RELEASE_ZIP ?= build/kaiHEN.zip
 VERSION ?= dev
@@ -116,12 +117,14 @@ $(RELEASE_ZIP): kaihen $(HBLOADER)/build/clean/main \
 	rm -rf $(STAGE)
 	mkdir -p $(STAGE)/sdcard/kaihen/bin/ro $(STAGE)/sdcard/kaihen/bin/hen \
 		$(STAGE)/sdcard/kaihen/bin/game $(STAGE)/sdcard/kaihen/bin/attach \
+		$(STAGE)/sdcard/kaihen/bin/creport \
 		$(STAGE)/sdcard/kaihen/lib $(STAGE)/sdcard/switch/ounceshell
 	cp bootstrap/build/bootstrap.bin $(STAGE)/bootstrap.bin
 	cp ro/build/main $(STAGE)/sdcard/kaihen/bin/ro/main
 	cp $(HBMENU)/build/nro/nro/hbmenu.nro $(STAGE)/sdcard/hbmenu.nro
 	cp hen/build/main $(STAGE)/sdcard/kaihen/bin/hen/main
 	cp attach/build/subsdk $(STAGE)/sdcard/kaihen/bin/attach/subsdk
+	cp creport/build/rtld $(STAGE)/sdcard/kaihen/bin/creport/rtld
 	cp $(HBLOADER)/build/clean/main $(STAGE)/sdcard/kaihen/bin/game/main
 	cp $(SHARED_LIBRARIES) $(STAGE)/sdcard/kaihen/lib/
 	sh release/system-manifest.sh "$(VERSION)" $(STAGE)/sdcard $(SYSTEM_COMPONENTS)

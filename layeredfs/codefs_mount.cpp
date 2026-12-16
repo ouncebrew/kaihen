@@ -97,10 +97,12 @@ void scanPatchRoot(void* sd_filesystem,
 }
 
 bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id) {
-    // The folder is named after the program ID with its last three hex
+    // A game's folder is named after its program ID with the last three hex
     // digits cleared, as contentsFolderId in storage_bindings.cpp names it.
-    if (!isApplicationProgramId(program_id)) return false;
-    const uint64_t base_id = program_id & ~0xfffull;
+    // A system program's is named after its whole program ID.
+    if (!isCodeFsProgramId(program_id)) return false;
+    const uint64_t base_id = isApplicationProgramId(program_id)
+        ? program_id & ~0xfffull : program_id;
     size_t position = 0;
     for (size_t index = 0; PathPrefix[index]; index++) {
         path[position++] = PathPrefix[index];
@@ -301,7 +303,7 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      const CodeFsFileMethods& file_methods,
                                      const CodeFsDirectoryMethods& directory_methods,
                                      CodeFsMountWorkspace* workspace,
-                                     bool add_module) {
+                                     bool add_module, bool serve_creport) {
     const CodeFsScanResult no_scan = {CodeFsScanStatus::InvalidInput, 0};
     if (!native_filesystem || !sd_filesystem || !workspace) {
         return {CodeFsMountStatus::InvalidInput,
@@ -335,9 +337,15 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
     const bool has_mods = loose_count || workspace->has_package || workspace->patch_count;
     // Switch 2 games run with 04 program IDs.
     uint64_t module_size = 0;
-    const bool module = add_module && (requested_program_id >> 56) == 0x04 &&
+    const bool module = add_module &&
+        isApplicationProgramId(requested_program_id) &&
+        (requested_program_id >> 56) == 0x04 &&
         sdFileSize(sd_filesystem, file_methods, AttachModulePath, &module_size);
-    if (!has_mods && !module) {
+    uint64_t rtld_size = 0;
+    const bool rtld = serve_creport &&
+        requested_program_id == CreportProgramId &&
+        sdFileSize(sd_filesystem, file_methods, CreportPath, &rtld_size);
+    if (!has_mods && !module && !rtld) {
         return {CodeFsMountStatus::NativeOnly,
                 CodeFsIdentityStatus::NotChecked, loose_scan,
                 CodeFsViewResult::InvalidInput};
@@ -393,10 +401,24 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
     // The module is for 64-bit code: a 32-bit game keeps its own modules.
     const bool module_added = module && identity.is_64bit &&
         addCodeFsModule(workspace->view, CodeFsMaxFiles, &view_count, module_size);
-    if (module_added) {
+    // kaiHEN's creport is creport's rtld unless a mod brings its own.
+    const bool rtld_added = rtld && view_count < CodeFsMaxFiles &&
+        !findCodeFsViewEntry(workspace->view, view_count, "/rtld");
+    if (rtld_added) {
+        CodeFsViewEntry& entry = workspace->view[view_count++];
+        constexpr char Name[] = "rtld";
+        for (size_t index = 0; index < sizeof(Name); index++)
+            entry.name[index] = Name[index];
+        entry.size = rtld_size;
+        entry.source = CodeFsSource::Module;
+        entry.source_index = 0;
+    }
+    const char* const shipped = module_added ? AttachModulePath
+        : rtld_added ? CreportPath : nullptr;
+    if (shipped) {
         size_t index = 0;
-        for (; AttachModulePath[index]; index++)
-            workspace->module_path[index] = AttachModulePath[index];
+        for (; shipped[index]; index++)
+            workspace->module_path[index] = shipped[index];
         workspace->module_path[index] = '\0';
     } else if (!has_mods) {
         return {CodeFsMountStatus::NativeOnly, identity.status, native_scan,

@@ -71,6 +71,9 @@ struct KaihenConfig {
     /// a plugin that reaches the running game needs it. A game's section can
     /// override it.
     bool modules_attach = false;
+    /// [modules] creport: whether LayeredFS serves kaiHEN's creport as
+    /// creport's rtld.
+    bool modules_creport = true;
     KaihenGameSettings games[KaihenMaxGameSections] = {};
     size_t game_count = 0;
     /// [hbloader] override_key: the button that, held at a game's launch,

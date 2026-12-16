@@ -36,7 +36,8 @@ enum class CodeFsSource : uint32_t {
     Loose,
     /// A member of the title's exefs.nsp.
     Package,
-    /// kaiHEN's attach module (CodeFsMountWorkspace::module_path).
+    /// A module that kaiHEN ships (CodeFsMountWorkspace::module_path): the
+    /// attach module or creport's rtld.
     Module,
 };
 
