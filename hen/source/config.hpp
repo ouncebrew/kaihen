@@ -67,15 +67,17 @@ struct KaihenConfig {
     /// [layeredfs] enabled: whether HEN installs LayeredFS.
     bool layeredfs_enabled = true;
     /// [modules] attach: whether LayeredFS adds kaiHEN's attach module to
-    /// Switch 2 games. Off by default: it changes every game's code, and only
-    /// a plugin that reaches the running game needs it. A game's section can
-    /// override it.
-    bool modules_attach = false;
+    /// Switch 2 games. On by default: Status Monitor's game cores
+    /// and frame rate, and plugins that reach the running game, need it. A
+    /// game's section can override it (attach = 0).
+    bool modules_attach = true;
     KaihenGameSettings games[KaihenMaxGameSections] = {};
     size_t game_count = 0;
     /// [hbloader] override_key: the button that, held at a game's launch,
     /// opens hbmenu. One HidNpadButton.
     u64 hbloader_override_button = KaihenButton_R;
+    /// [log] sd: append HEN's log to /kaihen/hen-log.txt every two seconds.
+    bool log_sd = false;
 };
 
 /// What parseKaihenConfig found that it did not use.

@@ -2,8 +2,10 @@
 
 HEN is the resident homebrew environment. The native bootstrap starts it
 and hands it the sessions it keeps for the whole boot: the FS proxy root,
-FS's SM session, the process handles for game launches, and the control
-sessions of the plugins. Build it with `make` in kaiHEN (or `make -C hen`);
+FS's SM session and the process handles for game launches. Once startup is
+over, HEN starts the plugins in `/kaihen/plugins` itself, as it does after a
+reload, and writes `/kaihen/plugin-status.txt` (`../libkaihen/PLUGINS.md`).
+Build it with `make` in kaiHEN (or `make -C hen`);
 `sh hen/test.sh` runs its host tests.
 
 One thread serves HEN's IPC and runs game arming as resumable steps. A
@@ -13,18 +15,19 @@ work off it.
 ## Configuration
 
 HEN reads `sdmc:/kaihen/config/kaihen.ini` once, when the bootstrap gives it
-the FS root, before game arming and LayeredFS start. It is an INI file, as
-Atmosphère's configuration files are: `[section]` lines, then `key = value`
-lines. A line that starts with `;` or `#` is a comment, and so is the rest
-of a line after a `;` that follows a space. Without the file, or for a
-missing key or a value that does not parse, HEN uses the default
+the FS root, before game arming, LayeredFS and the log sink start. It is an
+INI file, as Atmosphère's configuration files are: `[section]` lines, then
+`key = value` lines. A line that starts with `;` or `#` is a comment, and so
+is the rest of a line after a `;` that follows a space. Without the file, or
+for a missing key or a value that does not parse, HEN uses the default
 (`source/config.hpp`). Changes apply at HEN's next start.
 
 | Section | Key | Default | Values |
 | --- | --- | --- | --- |
 | `layeredfs` | `enabled` | `1` | `1`/`true`: HEN installs LayeredFS and games get their mods. `0`/`false`: no mods. |
-| `modules` | `attach` | `0` | `1`: LayeredFS adds kaiHEN's attach module to every Switch 2 game, so that RO holds the game's process handle while it runs and plugins can reach the game (`../attach/README.md`). Turn it on for a plugin that needs it, such as a cheat engine. `0`: games run unchanged. Needs LayeredFS. |
+| `modules` | `attach` | `1` | `1`: LayeredFS adds kaiHEN's attach module to every Switch 2 game, so that RO holds the game's process handle while it runs and plugins can reach the game, and Status Monitor shows the game's cores and frame rate (`../attach/README.md`). `0`: games run unchanged. Needs LayeredFS. |
 | `hbloader` | `override_key` | `R` | The button that, held when a game starts, opens hbmenu: `A`, `B`, `X`, `Y`, `LS`, `RS`, `L`, `R`, `ZL`, `ZR`, `PLUS`, `MINUS`, `DLEFT`, `DUP`, `DRIGHT` or `DDOWN`, as in Atmosphère's `override_config.ini`. Atmosphère's `!` (hbmenu unless the button is held) is not supported. |
+| `log` | `sd` | `0` | `1`/`true`: HEN appends its diagnostics to `sdmc:/kaihen/hen-log.txt` every two seconds. `0`/`false`: no log. |
 
 A game's own section, `[game.<program ID>]` with the program ID in 16 hex
 digits, overrides the global keys for that game. It can set `attach`. HEN
@@ -39,10 +42,14 @@ enabled = 1
 [hbloader]
 override_key = ZR
 
-; Only Ocarina of Time gets the attach module.
+; Every game but Ocarina of Time gets the attach module.
 [game.0400486024dec000]
-attach = 1
+attach = 0
 ```
+
+`[log] sd` queues new lines in a fixed-size buffer and appends them to
+`sdmc:/kaihen/hen-log.txt` every two seconds; a log over 1 MiB is started
+afresh at HEN's first write. It is off by default, and nothing is kept then.
 
 ## Control interface
 
@@ -125,8 +132,8 @@ the HOME Menu: hbmenu's sessions with the old HEN are gone.
    `/kaihen/bin/ro/main` beside the running RO, ends that one, and connects to
    the new one. Up to the old RO's end a failure leaves it running.
 5. It reads `kaihen.ini`, installs its own LayeredFS and starts the plugins
-   in `/kaihen/plugins` as the bootstrap does, without those whose
-   `toolbox.json` has `"auto_start": false`.
+   in `/kaihen/plugins` as at boot, without those whose folder has
+   `flags/manual.flag`.
 
 When LayeredFS cannot be removed completely, the new HEN runs without mods
 until the console restarts. `/kaihen/hen-reload.txt` has the last reload's
@@ -151,7 +158,12 @@ only that program's session.
 When the player holds R while starting a native game, HEN lets the game's
 process start with the homebrew loader in place of the game. The first such
 launch runs the game normally while HEN saves its signed policy to the SD
-card; later launches start hbloader, which runs hbmenu.
+card; later launches start hbloader, which runs hbmenu. Only a Switch 2
+(04) program supplies that policy: a Switch 1 game, or a Switch 2 Edition
+running its Switch 1 program, is served through LayeredFS's rtld and needs
+no saved policy. A saved policy that is not a Switch 2 program's is ignored,
+so an SD card left with a Switch 1 policy by an older kaiHEN heals itself on
+the next native R launch.
 
 R must be held until the game starts. HEN parks Loader only while R is held
 and no application runs, so R pressed in a game, or let go in the HOME Menu,

@@ -17,6 +17,7 @@
 #include <cstring>
 #include <switch.h>
 #include "game_arm.hpp"
+#include "log.hpp"
 #include "layeredfs_heap_channel.hpp"
 #include "../../common/control.h"
 #include "../../layeredfs/codefs_bindings.hpp"
@@ -37,8 +38,6 @@ constexpr Result PathNotFound = MAKERESULT(2, 1);
 /// The content attributes of the game's code file system, in Loader's
 /// OpenCodeFileSystem request and in readSignedPolicy.
 constexpr u32 GameAttributes = 1;
-/// The content attributes of a Switch 1 game's code mount.
-constexpr u32 Switch1CodeAttributes = 0;
 constexpr u32 NativeNpadRevision = 5;
 constexpr char GamePackagePath[] = "@Sdcard:/kaihen/bin/game/exefs.nsp";
 constexpr char GameMainPath[] = "/kaihen/bin/game/main";
@@ -56,6 +55,10 @@ constexpr HidNpadIdType InputIds[] = {
 /// How long sampleOverrideButton waits for each controller to post a new
 /// sample.
 constexpr u64 InputSampleIntervalNs = 50000000;
+/// At most how often the pad settings are applied again while no pad answers.
+constexpr u64 InputReapplyIntervalNs = 500000000;
+/// The pad styles HEN reads (the override button comes from the system state).
+constexpr u32 InputStyles = HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadSystemExt;
 /// How long Loader stays parked for a game's second code mount. It never
 /// comes when Loader was parked between the two.
 constexpr u64 SecondMountWaitNs = 5000000000;
@@ -63,6 +66,49 @@ constexpr u64 SecondMountWaitNs = 5000000000;
 /// Switch 2 games and Switch 2 Editions (04 IDs) and Switch 1 games (01).
 bool isApplicationProgram(u64 program_id) {
     return LayeredFs::isApplicationProgramId(program_id);
+}
+
+/// Whether a signed policy can serve as the donor package: a Switch 2 (04)
+/// program's ACID is signed with RSA-3072, so its signature block is 0x300
+/// bytes, and its ACI0 lists 04 program IDs. A Switch 1 program's policy has
+/// a 0x200 signature block and 01 IDs; mounting it in place of a native
+/// game's code makes Loader reject the launch.
+bool isNativePolicy(const SignedPolicy& policy) {
+    const u8* bytes = policy.bytes;
+    const u32 size = policy.size;
+    // META: the magic, then the ACI and ACID offsets and sizes at 0x70.
+    if (size < 0x80 || std::memcmp(bytes, "META", 4) != 0) {
+        return false;
+    }
+    u32 aci_offset = 0, aci_size = 0, acid_offset = 0, acid_size = 0;
+    std::memcpy(&aci_offset, bytes + 0x70, sizeof(u32));
+    std::memcpy(&aci_size, bytes + 0x74, sizeof(u32));
+    std::memcpy(&acid_offset, bytes + 0x78, sizeof(u32));
+    std::memcpy(&acid_size, bytes + 0x7c, sizeof(u32));
+    if (acid_offset > size || acid_size > size - acid_offset) return false;
+    if (aci_offset > size || aci_size > size - aci_offset) return false;
+
+    // The ACID's signature block comes before its magic.
+    constexpr u32 NativeSignatureSize = 0x300;
+    const u8* acid = bytes + acid_offset;
+    u32 signature_size = 0;
+    for (u32 index = 0; index + 4 <= acid_size; index++) {
+        if (std::memcmp(acid + index, "ACID", 4) == 0) {
+            signature_size = index;
+            break;
+        }
+    }
+    if (signature_size != NativeSignatureSize) return false;
+
+    // ACI0: the magic, a reserved word, then the program ID range.
+    const u8* aci = bytes + aci_offset;
+    for (u32 index = 0; index + 24 <= aci_size; index++) {
+        if (std::memcmp(aci + index, "ACI0", 4) != 0) continue;
+        u64 program_id_max = 0;
+        std::memcpy(&program_id_max, aci + index + 16, sizeof(u64));
+        return (program_id_max >> 56) == 0x04;
+    }
+    return false;
 }
 
 /// The value of a fault trace: the trace point that preceded the fault in the
@@ -188,6 +234,14 @@ Result GameArm::start(Handle filesystem_root, Handle bootstrap_process) {
 
     SignedPolicy saved = {};
     Result rc = readSavedPolicy(filesystem_root, GamePolicyPath, &saved);
+    if (R_SUCCEEDED(rc) && !isNativePolicy(saved)) {
+        // A Switch 1 program's policy in the donor package breaks every
+        // native launch. Ignore it, as if the SD had none: the next native R
+        // launch then stays stock and captures a policy of its own, which
+        // replaces both files.
+        trace_.write(GameTracePoint_SavedPolicyRejected);
+        rc = PathNotFound;
+    }
     if (R_SUCCEEDED(rc)) {
         R_TRY(writeExeFsPackage(filesystem_root, GameMainPath, GamePackageFile, saved));
         policy_ready_ = true;
@@ -463,14 +517,21 @@ bool GameArm::applicationRunning() const {
 /// Parks Loader while the button is held and no application runs. The button
 /// must still be held when a game's first code mount arrives.
 Result GameArm::waitForInput() {
-    if (sampleOverrideButton() != InputChoice::Pressed || applicationRunning()) {
+    const InputChoice choice = sampleOverrideButton();
+    if (choice == InputChoice::Unknown) {
+        reapplyInputSettings();
+    }
+    if (choice != InputChoice::Pressed || applicationRunning()) {
         return 0;
     }
 
-    if (!policy_ready_) {
+    if (!policy_ready_ && !layeredfs_binding_table_) {
         // The first R launch stays stock. PM identifies the running title,
         // then its live CodeFS supplies the signed policy for later launches.
         // waitForProcess() gives up when the button is let go before that.
+        // LayeredFS's rtld path needs no policy, so with its binding table
+        // installed the gate is parked for every title; receiveGameMount()
+        // keeps a native launch stock until its policy has been saved.
         capture_pending_ = true;
         capture_attempts_ = 0;
         capture_next_tick_ = 0;
@@ -516,11 +577,14 @@ Result GameArm::inspectGameRequest(const u8 request[ounce::LoaderRequestSize],
     }
     title = arguments.program_id;
     storage = arguments.storage_id;
-    if (arguments.content_attributes == GameAttributes) {
-        kind = GameRequest::Game;
-    } else if ((title >> 56) == 0x01 &&
-               arguments.content_attributes == Switch1CodeAttributes) {
+    // A Switch 1 title keeps its 01 ID. It may mount with no content
+    // attributes (a plain Switch 1 game) or with attributes 1 (a Switch 2
+    // Edition running its Switch 1 program). Both are served through the
+    // rtld path; the native package path is only for 04 native titles.
+    if ((title >> 56) == 0x01) {
         kind = GameRequest::Switch1Game;
+    } else if (arguments.content_attributes == GameAttributes) {
+        kind = GameRequest::Game;
     } else {
         kind = GameRequest::UnsupportedGame;
     }
@@ -536,8 +600,7 @@ Result GameArm::initializeInput() {
     // libounce client sends the native HID commands and returns their Result.
     const auto configure = [&]() -> Result {
         R_TRY(hidActivateNpadWithRevision(NativeNpadRevision));
-        const u32 styles = HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadSystemExt;
-        R_TRY(hidSetSupportedNpadStyleSet(styles));
+        R_TRY(hidSetSupportedNpadStyleSet(InputStyles));
         return hidSetSupportedNpadIdType(InputIds, sizeof(InputIds) / sizeof(InputIds[0]));
     };
     const Result rc = configure();
@@ -546,6 +609,28 @@ Result GameArm::initializeInput() {
         input_ready_ = false;
     }
     return rc;
+}
+
+/// HEN and the plugins are one program to HID (same program ID, no applet), so
+/// they share one set of supported pad styles and IDs, and the last program to
+/// set them wins. A plugin that sets fewer (sys-tune's music thread set the
+/// standard style only, without the system state HEN reads the button from)
+/// leaves HEN seeing no controller, and R at a game's launch is missed. So
+/// while no pad answers, HEN sets its own again, at most every 500 ms. Its set
+/// is a superset of what the known plugins and Ultrahand use, so none of them
+/// loses a pad by it.
+void GameArm::reapplyInputSettings() {
+    if (!input_ready_) return;
+    const u64 now = armGetSystemTick();
+    if (now < input_reapply_tick_) return;
+    input_reapply_tick_ = now + armNsToTicks(InputReapplyIntervalNs);
+    const Result styles = hidSetSupportedNpadStyleSet(InputStyles);
+    const Result ids = hidSetSupportedNpadIdType(InputIds, sizeof(InputIds) / sizeof(InputIds[0]));
+    if (!input_reapplied_logged_) {
+        input_reapplied_logged_ = true;
+        hen::logWrite("hen input: no pad answered; pad settings set again (0x%x, 0x%x)",
+                      static_cast<unsigned>(styles), static_cast<unsigned>(ids));
+    }
 }
 
 /// Whether the last sample of a connected controller has the button. Unlike
@@ -685,6 +770,19 @@ Result GameArm::receiveGameMount() {
     if (kind != GameRequest::Game) {
         return 0;
     }
+    if (status_.mounts == 0 && !policy_ready_) {
+        // The gate was parked for a title that still needs its policy saved,
+        // which only a stock launch can supply. Release Loader so the game
+        // starts as it would without R, then capture the policy while it
+        // runs.
+        active_title_ = title;
+        active_storage_ = storage;
+        capture_pending_ = true;
+        capture_attempts_ = 0;
+        capture_next_tick_ = 0;
+        trace_.write(GameTracePoint_FirstLaunchCapture);
+        return restoreGate(0, State::WaitProcess);
+    }
     if (status_.mounts == 0) {
         active_title_ = title;
         active_storage_ = storage;
@@ -702,7 +800,11 @@ Result GameArm::receiveGameMount() {
         second_mount_deadline_ = armGetSystemTick() + armNsToTicks(SecondMountWaitNs);
         return 0;
     }
-    if (status_.mounts != 1 || !first_closed_ || added.object == first_.object) {
+    // first_closed_ proves the first CodeFS object is gone. Loader may reuse
+    // the same address for the second object, so added.object == first_.object
+    // is not a duplicate-mount signal; rejecting it made native S2 fail
+    // whenever the allocator reused the address.
+    if (status_.mounts != 1 || !first_closed_) {
         return restoreGate(UnexpectedState);
     }
 
@@ -775,6 +877,19 @@ Result GameArm::capturePolicy() {
     if (R_FAILED(rc)) return rc;
     if (program_id != active_title_) return UnexpectedState;
 
+    // Only a Switch 2 (04) program carries the ACID that
+    // /kaihen/bin/game/exefs.nsp needs. fsp-srv does not reject
+    // GameAttributes on a Switch 1 mount, so saving a 01 program's policy
+    // would leave a Switch 1 ACID in the package and break every later
+    // native launch. A Switch 1 title needs no policy at all: LayeredFS's
+    // rtld serves hbmenu for it.
+    if ((active_title_ >> 56) != 0x04) {
+        trace_.write(GameTracePoint_PolicyCaptureFailed, UnexpectedState, 0);
+        status_.phase = HenGamePhase_WaitingForExit;
+        state_ = State::WaitExit;
+        return 0;
+    }
+
     const u64 now = armGetSystemTick();
     if (capture_next_tick_ && now < capture_next_tick_) return 0;
     capture_next_tick_ = now + armNsToTicks(CaptureIntervalNs);
@@ -792,6 +907,10 @@ Result GameArm::capturePolicy() {
     };
     for (u8 storage : storages) {
         rc = readSignedPolicy(loader_root_, active_title_, storage, GameAttributes, &policy);
+        if (R_SUCCEEDED(rc) && !isNativePolicy(policy)) {
+            // Never save a policy the donor package cannot use.
+            rc = UnexpectedState;
+        }
         if (R_SUCCEEDED(rc)) {
             rc = writeExeFsPackage(filesystem_root_, GameMainPath, GamePackageFile, policy);
             if (R_SUCCEEDED(rc)) {
