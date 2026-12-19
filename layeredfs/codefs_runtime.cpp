@@ -15,6 +15,7 @@
  */
 
 #include "codefs_bindings.hpp"
+#include "register_override_capture.hpp"
 #include "codefs_directory_view.hpp"
 #include "program_id.hpp"
 
@@ -22,6 +23,8 @@
 
 extern "C" {
 extern void* layeredfsSdFilesystem __attribute__((visibility("hidden")));
+extern LayeredFs::RegisterOverrideTable* layeredfsRegisterOverrideTable
+    __attribute__((visibility("hidden")));
 extern LayeredFs::CodeFsBindingTable* layeredfsCodeFsBindings
     __attribute__((visibility("hidden")));
 // FS functions, from HEN's profile of the FS image (codefs_entry.S).
@@ -180,6 +183,17 @@ extern "C" void layeredfsObserveCodeFsMount(
     publishCodeFsBinding(slot,
         prepared.status == CodeFsMountStatus::Ready &&
         slot->workspace.program_id == requested_program_id);
+
+    // The title's own FS access, read from the card here because this is where
+    // its code is read: Loader mounts the code inside CreateProcess, and PM
+    // registers the title's FS access later in that same call, so an entry
+    // written now is in place before the registration asks for it. This is
+    // independent of whether the exefs view was built, so a title whose view
+    // failed still gets the FS access its main.npdm names. It does need a
+    // binding slot, since the returns above give up before this point.
+    captureRegisterOverride(layeredfsRegisterOverrideTable,
+                            requested_program_id, layeredfsSdFilesystem,
+                            slot->workspace.loose_path, fileMethods());
 }
 
 extern "C" uint32_t layeredfsOpenCodeFsFile(

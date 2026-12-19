@@ -17,6 +17,7 @@
 // The installation half of LayeredFsInstallation: preparing, staging,
 // mapping and activating the FS resident. layeredfs_views.cpp manages the
 // views that the resident serves.
+#include <cstddef>
 #include "layeredfs_install_plan.hpp"
 
 #include "../../common/result.hpp"
@@ -217,6 +218,10 @@ Result LayeredFsInstallation::prepare(Service* ro, Handle fs_process,
                           LAYEREDFS_RESIDENT_PAGE_SIZE;
     plan_.codefs_binding_table = source + CodeFsBindingsOffset;
     plan_.romfs_binding_table = source + RomfsBindingsOffset;
+    plan_.register_override_table =
+        plan_.image.plan->register_program_hook.hook.target
+            ? source + RegisterOverrideOffset
+            : 0;
     const LayeredFs::SingleOverlaySpec spec = {
         romfs_size,
         0,
@@ -371,6 +376,14 @@ bool LayeredFsInstallation::fillResidentSlots(u8* image,
                 text_base + plan.open_hooks[index].continuation))
             return false;
     }
+    if (plan.register_program_hook.hook.target) {
+        if (!builtin_image_.setSlot(
+                image, ResidentSlot::RegisterProgramContinuation,
+                text_base + plan.register_program_hook.hook.continuation) ||
+            !builtin_image_.setSlot(image, ResidentSlot::RegisterOverrideTable,
+                                    plan_.register_override_table))
+            return false;
+    }
     const ResidentSlot code_continuations[] = {
         ResidentSlot::CodeFsGetTypeOriginal,
         ResidentSlot::CodeFsOpenFileOriginal,
@@ -483,11 +496,25 @@ Result LayeredFsInstallation::stageMapped(Handle storage,
     static const u8 zero[0x1000] = {};
     for (u64 offset = StorageBindingsOffset;
          R_SUCCEEDED(result) &&
-         offset < RomfsBindingsOffset +
-                  sizeof(LayeredFs::RomfsMountBindingTable);
+         offset < RegisterOverrideOffset +
+                      sizeof(LayeredFs::RegisterOverrideTable);
          offset += sizeof(zero)) {
         result = writer.write(plan_.heap_source + offset,
                               zero, sizeof(zero));
+    }
+    if (R_SUCCEEDED(result) && plan_.register_override_table) {
+        // Only the header is HEN's. The entries are the resident's: it fills a
+        // title's entry when that title's code is mounted. The ready mark goes
+        // last, once the page behind it holds the zeroes written above, so the
+        // resident never reads or fills an unprepared table.
+        const u32 header[3] = {
+            static_cast<u32>(sizeof(LayeredFs::RegisterOverrideEntry)), 0, 0};
+        result = writer.write(plan_.register_override_table + 4, header,
+                              sizeof(header));
+        const u32 ready = LayeredFs::RegisterOverrideReady;
+        if (R_SUCCEEDED(result))
+            result = writer.write(plan_.register_override_table, &ready,
+                                  sizeof(ready));
     }
     if (R_SUCCEEDED(result)) {
         result = writer.read(data_address, observed, sizeof(data));
@@ -650,6 +677,18 @@ Result LayeredFsInstallation::activateForwarding() {
             ro_, &mapped_hooks_);
         return R_FAILED(mapped_restore) ? mapped_restore : result;
     }
+    // The RegisterProgram hook goes in last, and is the only hook whose
+    // absence is tolerated: without it FS gives every title Loader's FS
+    // access, but the mods still load, so a firmware whose RegisterProgram
+    // bytes differ from the plan's should lose the staged FS access rather
+    // than its mods. An attempt that left spans behind is still fatal,
+    // because then FS's text is not whole.
+    const Result registered = LayeredFs::installRegisterProgramHook(
+        ro_, fs_process_, fs, text_base,
+        residentEntry(ResidentEntry::RegisterProgram), &register_hooks_);
+    if (R_FAILED(registered) && register_hooks_.count)
+        return registered;
+
     forwarding_active_ = true;
     current_context_address_ = plan_.heap_source + DataOffset;
     return 0;
@@ -660,6 +699,7 @@ Result LayeredFsInstallation::restoreNativeEntries() {
     if (!ro_) return InvalidState;
     if (codefs_hooks_.count >= LayeredFs::CodeFsStagingPatchCount)
         R_TRY(LayeredFs::removeCodeFsEntryHooks(ro_, &codefs_hooks_));
+    R_TRY(LayeredFs::removeRegisterProgramEntryHook(ro_, &register_hooks_));
     if (open_hooks_.count >= 12)
         R_TRY(LayeredFs::removeOpenEntryHooks(ro_, &open_hooks_));
     if (mapped_hooks_.count >= 4)
@@ -792,6 +832,7 @@ Result LayeredFsInstallation::removeStagedCode() {
         }
         return 0;
     };
+    R_TRY(remove(register_hooks_.patches, &register_hooks_.count));
     R_TRY(remove(codefs_hooks_.patches, &codefs_hooks_.count));
     R_TRY(remove(open_hooks_.patches, &open_hooks_.count));
     R_TRY(remove(mapped_hooks_.patches, &mapped_hooks_.count));

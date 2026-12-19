@@ -26,6 +26,99 @@ constexpr bool hasTailLayout(const FsPlan& plan) {
            last_open.continuation + 32 == tail.end;
 }
 
+constexpr u32 leWord(const u8* bytes) {
+    return u32(bytes[0]) | u32(bytes[1]) << 8 | u32(bytes[2]) << 16 |
+           u32(bytes[3]) << 24;
+}
+
+/// Where an unconditional B at `from` lands, or zero when the word is not a
+/// B. imm26 is a signed count of instructions.
+constexpr u64 branchTarget(u64 from, u32 word) {
+    if ((word >> 26) != 0x05) return 0;
+    const s64 offset = s64(s32(word << 6) >> 6) * 4;
+    return from + u64(offset);
+}
+
+/// The hook's hand-written branches, against the addresses they are
+/// built from. A wrong entry branch would send FS somewhere other than its
+/// gateway, and a wrong return branch would never come back; neither is
+/// caught by the displaced word that RO verifies before patching.
+constexpr bool hasRegisterProgramBranches(const FsPlan& plan) {
+    const FsSignatureHook& signature_hook = plan.register_program_hook;
+    const FsContinuationHook& hook = signature_hook.hook;
+    // An image whose RegisterProgram is unknown carries no signature_hook
+    // at all.
+    if (!hook.target)
+        return !hook.gateway && !hook.continuation &&
+               !signature_hook.signature_size;
+    if (signature_hook.signature_size > sizeof(signature_hook.signature) ||
+        signature_hook.patch_offset + sizeof(hook.original) >
+            signature_hook.signature_size)
+        return false;
+    // The signature must agree with the word the hook displaces.
+    for (size_t index = 0; index < sizeof(hook.original); index++) {
+        if (signature_hook.signature[signature_hook.patch_offset + index] !=
+            hook.original[index])
+            return false;
+    }
+    if (branchTarget(hook.target, leWord(hook.entryPatch)) != hook.gateway)
+        return false;
+    // The continuation is BTI JC, the displaced word, then the way back to
+    // the instruction after the hook.
+    if (leWord(hook.continuationImage) != 0xd50324df)
+        return false;
+    for (size_t index = 0; index < sizeof(hook.original); index++) {
+        if (hook.continuationImage[4 + index] != hook.original[index])
+            return false;
+    }
+    if (branchTarget(hook.continuation + 8,
+                     leWord(hook.continuationImage + 8)) != hook.target + 4)
+        return false;
+    return hook.gatewayTargetOffset + 8 <= sizeof(hook.gatewayImage);
+}
+
+/// That the signature_hook's gateway and continuation sit in free text,
+/// sharing no byte with another hook's spans or with the tail resident.
+constexpr bool registerProgramSpansAreFree(const FsPlan& plan) {
+    const FsContinuationHook& hook = plan.register_program_hook.hook;
+    if (!hook.target) return true;
+    struct Span { u64 start; u64 size; };
+    const Span mine[] = {{hook.gateway, 32}, {hook.continuation, 16}};
+    const auto hits = [&](u64 start, u64 size) {
+        for (const Span& span : mine) {
+            if (span.start < start + size && start < span.start + span.size)
+                return true;
+        }
+        return false;
+    };
+    for (const FsRomFsHook& hook : plan.romfs_hooks) {
+        if (hits(hook.gateway, 32) || hits(hook.trampoline, 16)) return false;
+    }
+    for (const FsContinuationHook& hook : plan.codefs_hooks) {
+        if (hits(hook.gateway, 32) || hits(hook.continuation, 16))
+            return false;
+    }
+    for (const FsContinuationHook& hook : plan.open_hooks) {
+        if (hits(hook.gateway, 32) || hits(hook.continuation, 16))
+            return false;
+    }
+    if (hits(plan.callable_original_read.entry, 16) ||
+        hits(plan.callable_original_size.entry, 16))
+        return false;
+    const FsTailLayout& tail = plan.tail;
+    return !hits(tail.mapped_gateways[0], 32) &&
+           !hits(tail.mapped_gateways[1], 32) &&
+           !hits(tail.resident_start, tail.end - tail.resident_start) &&
+           // And inside the text, below the staged spans it must not touch.
+           hook.gateway >= plan.text_size - 0x1000 &&
+           hook.continuation + 16 <= tail.resident_start;
+}
+
+static_assert(hasRegisterProgramBranches(FsPlans::Exfat));
+static_assert(hasRegisterProgramBranches(FsPlans::NonExfat));
+static_assert(registerProgramSpansAreFree(FsPlans::Exfat));
+static_assert(registerProgramSpansAreFree(FsPlans::NonExfat));
+
 static_assert(hasTailLayout(FsPlans::Exfat));
 static_assert(hasTailLayout(FsPlans::NonExfat));
 static_assert(FsPlans::Exfat.text_size != FsPlans::NonExfat.text_size,

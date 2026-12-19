@@ -143,6 +143,98 @@ Result removeOpenEntryHooks(Service* ro, OpenHooks* hooks) {
     return 0;
 }
 
+Result installRegisterProgramHook(Service* ro, Handle fs_process,
+                                  const FsPlan& plan, u64 fs_text_base,
+                                  u64 register_entry,
+                                  RegisterProgramHooks* hooks) {
+    if (!ro || fs_process == INVALID_HANDLE || !fs_text_base || !hooks ||
+        hooks->count || hooks->entry_may_be_visible)
+        return UnexpectedState;
+    const FsSignatureHook& signature_hook = plan.register_program_hook;
+    const FsContinuationHook& hook = signature_hook.hook;
+    // An image whose RegisterProgram has not been located carries no hook.
+    // Without this hook FS gives every title Loader's FS access, and the rest
+    // of LayeredFS still works, so that is a success with nothing installed,
+    // and removal later finds no patches to restore.
+    if (!hook.target || !register_entry)
+        return 0;
+
+    // The displaced word is too common a prologue to identify the function:
+    // hooking the wrong one would read another function's registers as ACI0
+    // and ACID pointers and dereference them. Refuse unless the whole
+    // signature matches, which is what lets a plan carry an address derived
+    // from the other build. A mismatch installs nothing and succeeds.
+    if (signature_hook.signature_size > sizeof(signature_hook.signature) ||
+        signature_hook.patch_offset > signature_hook.signature_size ||
+        signature_hook.signature_size - signature_hook.patch_offset <
+            sizeof(hook.original))
+        return UnexpectedState;
+    {
+        u8 live[sizeof(signature_hook.signature)] = {};
+        const Result read = ouncehenReadFsCode(
+            ro, fs_process,
+            fs_text_base + hook.target - signature_hook.patch_offset, live,
+            signature_hook.signature_size);
+        if (R_FAILED(read))
+            return read;
+        if (std::memcmp(live, signature_hook.signature,
+                        signature_hook.signature_size))
+            return 0;
+    }
+
+    const u8 zero[16] = {};
+    u8 gateway[sizeof(hook.gatewayImage)] = {};
+    std::memcpy(gateway, hook.gatewayImage, sizeof(gateway));
+    std::memcpy(gateway + hook.gatewayTargetOffset, &register_entry,
+                sizeof(register_entry));
+    Result rc = 0;
+    for (unsigned span = 0; span < 2 && R_SUCCEEDED(rc); span++) {
+        rc = installSpan(ro, fs_process,
+                         fs_text_base + hook.gateway + span * sizeof(zero),
+                         zero, gateway + span * sizeof(zero), sizeof(zero),
+                         true, hooks);
+    }
+    if (R_SUCCEEDED(rc)) {
+        rc = installSpan(ro, fs_process, fs_text_base + hook.continuation,
+                         zero, hook.continuationImage,
+                         sizeof(hook.continuationImage), true, hooks);
+    }
+    if (R_SUCCEEDED(rc)) {
+        // Nothing reaches the gateway until this branch lands.
+        rc = installSpan(ro, fs_process, fs_text_base + hook.target,
+                         hook.original, hook.entryPatch,
+                         sizeof(hook.original), false, hooks);
+    }
+    if (R_FAILED(rc)) {
+        // The entry never became visible, or installSpan already restored
+        // the span that failed. Unwind whatever this call did record.
+        while (hooks->count) {
+            OuncehenCodePatch& patch = hooks->patches[hooks->count - 1];
+            const Result restore = ouncehenRemoveFsCodePatch(ro, &patch);
+            if (R_FAILED(restore))
+                return restore;
+            hooks->count--;
+        }
+    }
+    return rc;
+}
+
+Result removeRegisterProgramEntryHook(Service* ro,
+                                      RegisterProgramHooks* hooks) {
+    if (!ro || !hooks)
+        return UnexpectedState;
+    // Nothing was installed for an image that carries no hook.
+    if (!hooks->count)
+        return 0;
+    if (hooks->count != 4)
+        return UnexpectedState;
+    OuncehenCodePatch& patch = hooks->patches[hooks->count - 1];
+    const Result result = ouncehenRemoveFsCodePatch(ro, &patch);
+    if (R_FAILED(result)) return result;
+    hooks->count--;
+    return 0;
+}
+
 Result switchToMappedHooks(Service* ro, Handle fs_process, const FsPlan& plan,
                            u64 fs_text_base, u64 mapped_base,
                            const MappedEntryOffsets& offsets,
