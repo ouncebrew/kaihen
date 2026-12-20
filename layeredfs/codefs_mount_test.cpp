@@ -29,7 +29,7 @@ int sd_fs = 2;
 uint8_t policy[0x100] = {};
 /// The main.npdm in the exefs folder, when not empty.
 std::vector<uint8_t> loose_policy;
-constexpr char LoosePolicyPath[] =
+char LoosePolicyPath[CodeFsModPathCapacity + 16] =
     "/kaihen/contents/0400000000016000/exefs/main.npdm";
 bool loose_folder_exists = true;
 bool patch_folder_exists = false;
@@ -53,7 +53,10 @@ const CodeFsFileSpec* loose_files = default_loose_files;
 size_t loose_file_count = 3;
 /// A PFS0 at the title's exefs.nsp, when not empty.
 std::vector<uint8_t> package;
-constexpr char PackagePath[] = "/kaihen/contents/0400000000016000/exefs.nsp";
+char PackagePath[CodeFsModPathCapacity] =
+    "/kaihen/contents/0400000000016000/exefs.nsp";
+char LoosePath[CodeFsModPathCapacity] =
+    "/kaihen/contents/0400000000016000/exefs";
 FakeDirectory native_directory = {};
 FakeDirectory loose_directory = {};
 const CodeFsFileSpec patch_sets[] = {{"first", 0}};
@@ -181,8 +184,9 @@ uint32_t openDirectory(void* fs, CodeFsDirectoryOutput* out,
         *directory = {native_files, 3, 0, true, false};
     } else {
         assert(fs == &sd_fs);
-        // Patches and mods are read only from kaiHEN's own SD folders.
-        assert(std::strncmp(path, "/kaihen/", 8) == 0);
+        // Patches and mods are read only from their selected SD roots.
+        assert(std::strncmp(path, "/kaihen/", 8) == 0 ||
+               std::strncmp(path, "/switch/", 8) == 0);
         if (std::strcmp(path, "/kaihen/exefs_patches") == 0 &&
             patch_folder_exists) {
             directory = &patch_root;
@@ -195,6 +199,7 @@ uint32_t openDirectory(void* fs, CodeFsDirectoryOutput* out,
             return 0x202;
         } else {
             std::strcpy(observed_loose_path, path);
+            if (std::strcmp(path, LoosePath) != 0) return 0x202;
             if (!loose_folder_exists) return 0x202;
             directory = &loose_directory;
             *directory = {loose_files, loose_file_count, 0, true, false};
@@ -324,6 +329,28 @@ int main() {
            extra->source == CodeFsSource::Loose && extra->source_index == 2);
     assert(!native_directory.open && !loose_directory.open);
     assert(!workspace.has_package);
+
+    // A selected target supplies both the loose ExeFS folder and its package.
+    constexpr char TargetRoot[] = "/switch/custom_target";
+    std::strcpy(LoosePath, "/switch/custom_target/exefs");
+    std::strcpy(PackagePath, "/switch/custom_target/exefs.nsp");
+    std::strcpy(LoosePolicyPath,
+                "/switch/custom_target/exefs/main.npdm");
+    package = buildPackage({{"main", 333}});
+    result = prepareCodeFsMount(&native_fs, &sd_fs, program_id, file_methods,
+                                directory_methods, &workspace, false,
+                                TargetRoot);
+    assert(result.status == CodeFsMountStatus::Ready);
+    assert(std::strcmp(observed_loose_path, LoosePath) == 0);
+    assert(std::strcmp(workspace.package_path, PackagePath) == 0);
+    assert(workspace.has_package);
+    package.clear();
+    std::strcpy(LoosePath,
+                "/kaihen/contents/0400000000016000/exefs");
+    std::strcpy(PackagePath,
+                "/kaihen/contents/0400000000016000/exefs.nsp");
+    std::strcpy(LoosePolicyPath,
+                "/kaihen/contents/0400000000016000/exefs/main.npdm");
 
     // A main.npdm in the exefs folder is used when its ACID and ACI0 are
     // the game's own.

@@ -20,6 +20,7 @@
 #include <kaihen/protocol.h>
 #include "application_launch_hook.hpp"
 #include "game_arm.hpp"
+#include "launch_targets.hpp"
 #include "launch_watchdog.hpp"
 #include "sm_proxy.hpp"
 #include "config.hpp"
@@ -135,4 +136,5 @@ class LayeredFsController {
     bool last_has_image_ = false;
     u32 last_image_parts_ = 0;
     bool last_image_replaces_ = false;
+    char last_root_[LaunchTargetRootCapacity] = {};
 };

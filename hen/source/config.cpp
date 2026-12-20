@@ -16,46 +16,15 @@
 
 // The parser of kaiHEN's configuration file. See config.hpp.
 #include "config.hpp"
+#include "ini_text.hpp"
 
 #include <string.h>
 
 namespace {
 
-/// A piece of the file: a pointer and a length, not NUL-terminated.
-struct Text {
-    const char* data;
-    size_t size;
-
-    bool equals(const char* other) const {
-        return strlen(other) == size && memcmp(data, other, size) == 0;
-    }
-};
-
-bool isSpace(char ch) {
-    return ch == ' ' || ch == '\t' || ch == '\r';
-}
-
-Text trim(Text text) {
-    while (text.size && isSpace(text.data[0])) {
-        text.data++;
-        text.size--;
-    }
-    while (text.size && isSpace(text.data[text.size - 1])) {
-        text.size--;
-    }
-    return text;
-}
-
-/// The line without a comment: a ';' at its start or after a space.
-Text withoutComment(Text line) {
-    for (size_t index = 0; index < line.size; index++) {
-        if (line.data[index] == ';' && (index == 0 || isSpace(line.data[index - 1]))) {
-            line.size = index;
-            break;
-        }
-    }
-    return line;
-}
+using IniText::Text;
+using IniText::trim;
+using IniText::withoutComment;
 
 bool parseBool(Text value, bool* out) {
     if (value.equals("1") || value.equals("true")) {
@@ -69,31 +38,6 @@ bool parseBool(Text value, bool* out) {
     return false;
 }
 
-/// A button by the name that Atmosphère's override_config.ini uses.
-bool parseButton(Text value, u64* out) {
-    struct Button {
-        const char* name;
-        u64 mask;
-    };
-    static const Button Buttons[] = {
-        {"A", KaihenButton_A},          {"B", KaihenButton_B},
-        {"X", KaihenButton_X},          {"Y", KaihenButton_Y},
-        {"LS", KaihenButton_StickL},    {"RS", KaihenButton_StickR},
-        {"L", KaihenButton_L},          {"R", KaihenButton_R},
-        {"ZL", KaihenButton_ZL},        {"ZR", KaihenButton_ZR},
-        {"PLUS", KaihenButton_Plus},    {"MINUS", KaihenButton_Minus},
-        {"DLEFT", KaihenButton_Left},   {"DUP", KaihenButton_Up},
-        {"DRIGHT", KaihenButton_Right}, {"DDOWN", KaihenButton_Down},
-    };
-    for (const Button& button : Buttons) {
-        if (value.equals(button.name)) {
-            *out = button.mask;
-            return true;
-        }
-    }
-    return false;
-}
-
 constexpr char GameSectionPrefix[] = "game.";
 constexpr size_t GameSectionPrefixLength = sizeof(GameSectionPrefix) - 1;
 
@@ -102,34 +46,13 @@ bool isGameSection(Text section) {
            memcmp(section.data, GameSectionPrefix, GameSectionPrefixLength) == 0;
 }
 
-/// A program ID: sixteen hex digits.
-bool parseProgramId(Text text, u64* out) {
-    if (text.size != 16)
-        return false;
-    u64 value = 0;
-    for (size_t index = 0; index < text.size; index++) {
-        const char ch = text.data[index];
-        u64 digit;
-        if (ch >= '0' && ch <= '9')
-            digit = static_cast<u64>(ch - '0');
-        else if (ch >= 'a' && ch <= 'f')
-            digit = static_cast<u64>(ch - 'a' + 10);
-        else if (ch >= 'A' && ch <= 'F')
-            digit = static_cast<u64>(ch - 'A' + 10);
-        else
-            return false;
-        value = (value << 4) | digit;
-    }
-    *out = value;
-    return true;
-}
-
 /// The settings of a [game.<program ID>] section, added on its first
 /// appearance. Null when the ID does not parse or no entry is free.
 KaihenGameSettings* openGameSection(Text section, KaihenConfig* config) {
     u64 program_id = 0;
-    if (!parseProgramId({section.data + GameSectionPrefixLength,
-                         section.size - GameSectionPrefixLength}, &program_id))
+    if (!IniText::parseProgramId({section.data + GameSectionPrefixLength,
+                                  section.size - GameSectionPrefixLength},
+                                 &program_id))
         return nullptr;
     for (size_t index = 0; index < config->game_count; index++) {
         if (config->games[index].program_id == program_id)
@@ -160,7 +83,13 @@ bool applySetting(Text section, Text key, Text value, KaihenConfig* config) {
     if (section.equals("modules") && key.equals("attach"))
         return parseBool(value, &config->modules_attach);
     if (section.equals("hbloader") && key.equals("override_key"))
-        return parseButton(value, &config->hbloader_override_button);
+    {
+        const bool parsed = IniText::parseButton(
+            value, &config->hbloader_override_button);
+        config->has_hbloader_override_key =
+            config->has_hbloader_override_key || parsed;
+        return parsed;
+    }
     if (section.equals("log") && key.equals("sd"))
         return parseBool(value, &config->log_sd);
     return true;

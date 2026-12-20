@@ -63,23 +63,27 @@ class LayeredFsLooseCatalog {
 /// An absent mod directory returns Success with an empty catalog. This runs
 /// outside FS hooks; the caller owns the SD filesystem and the catalog.
 LayeredFs::SdTreeScanResult scanLayeredFsLooseFiles(
-    FsFileSystem* sd, u64 program_id, LayeredFsLooseCatalog* catalog);
+    FsFileSystem* sd, u64 program_id, const char* root,
+    LayeredFsLooseCatalog* catalog);
 
 /// Formats the title's romfs folder, "/kaihen/contents/<id>/romfs", to which
 /// each catalog path is relative. The result is rooted at the retained SD
 /// filesystem and contains no sdmc: device prefix.
 bool formatLayeredFsRomfsRoot(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]);
 
 /// Formats the path of the title's RomFS image,
 /// "/kaihen/contents/<id>/romfs.bin": a file, or a folder that holds the
 /// image in parts (romfs_image.hpp). Its files lie under the loose files
 /// and over the game's, as with Atmosphere's romfs.bin.
 bool formatLayeredFsRomfsImagePath(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]);
 
 /// Formats the path of the file that makes the title's RomFS image replace
 /// the game's RomFS, "/kaihen/contents/<id>/romfs.replace". The file's
 /// contents are not read.
 bool formatLayeredFsRomfsReplacePath(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]);

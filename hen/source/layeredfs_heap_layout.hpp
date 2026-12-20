@@ -56,6 +56,7 @@ inline constexpr u64 VersionRootOffset = 0xf60;
 
 static_assert(sizeof(LayeredFs::StorageBindingTable) <=
               CodeFsBindingsOffset - StorageBindingsOffset);
+static_assert(sizeof(LayeredFs::CodeFsBindingTable) == 0xfdf28);
 static_assert(sizeof(LayeredFs::CodeFsBindingTable) <=
               HeapExpansion - CodeFsBindingsOffset);
 static_assert(RomfsBindingsOffset +

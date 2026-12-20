@@ -60,8 +60,9 @@ Result readFile(void* source, u64 offset, void* output, size_t size) {
 class ImageSource {
   public:
     ImageSource(LayeredFsInstallation& installation, u64 program_id,
+                const char* root,
                 const LayeredFs::RomfsImageLayout& layout)
-        : installation_(installation), program_id_(program_id),
+        : installation_(installation), program_id_(program_id), root_(root),
           layout_(layout) {}
     ~ImageSource() { close(); }
     ImageSource(const ImageSource&) = delete;
@@ -84,7 +85,8 @@ class ImageSource {
         if (!self->open_ || self->open_part_ != part) {
             self->close();
             self->last_result_ = self->installation_.openRomfsImagePart(
-                self->program_id_, self->layout_, part, &self->file_);
+                self->program_id_, self->root_, self->layout_, part,
+                &self->file_);
             if (R_FAILED(self->last_result_)) return 1;
             self->open_ = true;
             self->open_part_ = part;
@@ -100,6 +102,7 @@ class ImageSource {
 
     LayeredFsInstallation& installation_;
     u64 program_id_;
+    const char* root_;
     const LayeredFs::RomfsImageLayout& layout_;
     FsFile file_ = {};
     bool open_ = false;
@@ -110,8 +113,9 @@ class ImageSource {
 /// An image is used only when its header fits its size. Nothing else reads
 /// an image that replaces the game's RomFS without loose files over it.
 Result checkRomfsImage(LayeredFsInstallation& installation, u64 program_id,
+                       const char* root,
                        const LayeredFs::RomfsImageLayout& layout) {
-    ImageSource source(installation, program_id, layout);
+    ImageSource source(installation, program_id, root, layout);
     u8 header[LayeredFs::RomfsHeaderSize] = {};
     const Result result = ImageSource::read(&source, 0, header, sizeof(header));
     if (R_FAILED(result)) return result;
@@ -246,12 +250,13 @@ bool addImageFile(void* context, const char* path, u64 data_offset,
 
 /// Lists the files of the title's romfs.bin into image.
 Result listRomfsImage(LayeredFsInstallation& installation, u64 program_id,
+                      const char* root,
                       const LayeredFs::RomfsImageLayout& layout,
                       LayeredFsLooseCatalog& image) {
     LayeredFs::RomfsListResult listed = {};
     Result read_result = 0;
     {
-        ImageSource source(installation, program_id, layout);
+        ImageSource source(installation, program_id, root, layout);
         CachedReader reader(&source, ImageSource::read, layout.size);
         const RomfsReader romfs = reader.romfs();
         listed = LayeredFs::listRomfsFiles(romfs, addImageFile, &image);
@@ -436,6 +441,7 @@ LayeredFsSnapshot::~LayeredFsSnapshot() {
 
 Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
                               u64 program_id,
+                              const char* root,
                               const LayeredFsLooseCatalog& catalog,
                               const LayeredFs::RomfsImageLayout* image_layout,
                               bool image_replaces,
@@ -459,15 +465,15 @@ Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
     ModSources sources = {catalog, {}, image, {}};
     Result result = snapshot->program_id ? 0 : InvalidInput;
     if (R_SUCCEEDED(result) &&
-        !formatLayeredFsRomfsRoot(program_id, sources.romfs_root))
+        !formatLayeredFsRomfsRoot(program_id, root, sources.romfs_root))
         result = InvalidInput;
     if (R_SUCCEEDED(result) && image_layout &&
-        !formatLayeredFsRomfsImagePath(program_id, sources.image_path))
+        !formatLayeredFsRomfsImagePath(program_id, root, sources.image_path))
         result = InvalidInput;
     if (R_SUCCEEDED(result) && image_layout)
-        result = checkRomfsImage(installation, program_id, *image_layout);
+        result = checkRomfsImage(installation, program_id, root, *image_layout);
     if (R_SUCCEEDED(result) && image_layout && !replaces)
-        result = listRomfsImage(installation, program_id, *image_layout,
+        result = listRomfsImage(installation, program_id, root, *image_layout,
                                 image);
 
     // The composer carries each input's source identifier; the ranges name
@@ -481,7 +487,7 @@ Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
         result = InvalidInput;
     LayeredFs::RomfsComposition composition;
     if (R_SUCCEEDED(result) && input_count && replaces) {
-        ImageSource source(installation, program_id, *image_layout);
+        ImageSource source(installation, program_id, root, *image_layout);
         CachedReader reader(&source, ImageSource::read, image_layout->size);
         const RomfsReader romfs = reader.romfs();
         result = composeResult(

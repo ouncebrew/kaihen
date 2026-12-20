@@ -15,6 +15,7 @@
  */
 
 #include "codefs_bindings.hpp"
+#include "storage_bindings.hpp"
 
 namespace LayeredFs {
 namespace {
@@ -185,6 +186,47 @@ bool codeFsAttachesModule(const CodeFsBindingTable* table, uint64_t program_id) 
             return settings.overrides[index].attach != 0;
     }
     return settings.attach != 0;
+}
+
+const char* findCodeFsLaunchTarget(const CodeFsLaunchTarget* target,
+                                   uint64_t program_id) {
+    if (!target) return nullptr;
+    const uint64_t first = __atomic_load_n(&target->folder_ids[0],
+                                           __ATOMIC_ACQUIRE);
+    const uint64_t folder_id = contentsFolderId(program_id);
+    if (!first || !folder_id) return nullptr;
+    if (first == folder_id) return target->root;
+    for (size_t index = 1; index < CodeFsLaunchTargetFolderCapacity; index++) {
+        if (target->folder_ids[index] == folder_id) return target->root;
+    }
+    return nullptr;
+}
+
+// The resident is freestanding, so this calls no libc function.
+bool expandCodeFsLaunchRoot(const char* root, uint64_t folder_id,
+                            char (&out)[CodeFsLaunchTargetRootCapacity]) {
+    constexpr char Keyword[] = "{folder_id}";
+    constexpr size_t KeywordLength = sizeof(Keyword) - 1;
+    size_t index = 0;
+    size_t used = 0;
+    while (index < CodeFsLaunchTargetRootCapacity && root[index]) {
+        size_t matched = 0;
+        while (matched < KeywordLength &&
+               index + matched < CodeFsLaunchTargetRootCapacity &&
+               root[index + matched] == Keyword[matched]) matched++;
+        if (matched == KeywordLength) {
+            if (used + 16 >= CodeFsLaunchTargetRootCapacity) return false;
+            for (int shift = 60; shift >= 0; shift -= 4)
+                out[used++] = "0123456789abcdef"[(folder_id >> shift) & 15];
+            index += KeywordLength;
+        } else {
+            if (used + 1 >= CodeFsLaunchTargetRootCapacity) return false;
+            out[used++] = root[index++];
+        }
+    }
+    if (index >= CodeFsLaunchTargetRootCapacity) return false;
+    out[used] = '\0';
+    return true;
 }
 
 bool isCodeFsPackageDonor(const CodeFsBindingTable* table,

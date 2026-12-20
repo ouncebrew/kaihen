@@ -37,9 +37,9 @@ bool alignVersion(u64 value, u64* aligned) {
 /// Formats the SD path of a part of the title's RomFS image: the image's
 /// file, or the part's file in the image's folder.
 bool formatRomfsImagePartPath(
-    u64 program_id, bool in_parts, size_t part,
+    u64 program_id, const char* root, bool in_parts, size_t part,
     char (&path)[LayeredFs::SdTreePathCapacity]) {
-    if (!formatLayeredFsRomfsImagePath(program_id, path)) return false;
+    if (!formatLayeredFsRomfsImagePath(program_id, root, path)) return false;
     if (!in_parts) return part == 0;
     char name[LayeredFs::RomfsImagePartNameSize] = {};
     const size_t length = __builtin_strlen(path);
@@ -77,18 +77,19 @@ Result stageVersionBytes(LayeredFsHeapChannel& writer,
 } // namespace
 
 LayeredFs::SdTreeScanResult LayeredFsInstallation::scanLooseFiles(
-    u64 program_id, LayeredFsLooseCatalog* catalog) {
+    u64 program_id, const char* root, LayeredFsLooseCatalog* catalog) {
     if (!forwarding_active_ || !serviceIsActive(&sd_.s))
         return {LayeredFs::SdTreeScanStatus::InvalidInput, 0, 0, 0};
-    return scanLayeredFsLooseFiles(&sd_, program_id, catalog);
+    return scanLayeredFsLooseFiles(&sd_, program_id, root, catalog);
 }
 
 bool LayeredFsInstallation::describeRomfsImage(
-    u64 program_id, LayeredFs::RomfsImageLayout* layout) {
+    u64 program_id, const char* root,
+    LayeredFs::RomfsImageLayout* layout) {
     char path[LayeredFs::SdTreePathCapacity] = {};
     FsDirEntryType type = FsDirEntryType_Dir;
     if (!layout || !forwarding_active_ || !serviceIsActive(&sd_.s) ||
-        !formatLayeredFsRomfsImagePath(program_id, path) ||
+        !formatLayeredFsRomfsImagePath(program_id, root, path) ||
         R_FAILED(fsFsGetEntryType(&sd_, path, &type)))
         return false;
 
@@ -98,7 +99,7 @@ bool LayeredFsInstallation::describeRomfsImage(
     const size_t limit = in_parts ? LayeredFs::MaxRomfsImageParts : 1;
     for (size_t part = 0; part < limit; part++) {
         FsFile file = {};
-        if (!formatRomfsImagePartPath(program_id, in_parts, part, path) ||
+        if (!formatRomfsImagePartPath(program_id, root, in_parts, part, path) ||
             R_FAILED(fsFsOpenFile(&sd_, path, FsOpenMode_Read, &file)))
             break;
         s64 size = 0;
@@ -114,22 +115,24 @@ bool LayeredFsInstallation::describeRomfsImage(
 }
 
 Result LayeredFsInstallation::openRomfsImagePart(
-    u64 program_id, const LayeredFs::RomfsImageLayout& layout, size_t part,
+    u64 program_id, const char* root,
+    const LayeredFs::RomfsImageLayout& layout, size_t part,
     FsFile* file) {
     char path[LayeredFs::SdTreePathCapacity] = {};
     const bool in_parts = layout.part_count != 0;
     if (!forwarding_active_ || !serviceIsActive(&sd_.s) || !file ||
         part >= (in_parts ? layout.part_count : 1) ||
-        !formatRomfsImagePartPath(program_id, in_parts, part, path))
+        !formatRomfsImagePartPath(program_id, root, in_parts, part, path))
         return InvalidState;
     return fsFsOpenFile(&sd_, path, FsOpenMode_Read, file);
 }
 
-bool LayeredFsInstallation::romfsImageReplaces(u64 program_id) {
+bool LayeredFsInstallation::romfsImageReplaces(u64 program_id,
+                                                const char* root) {
     char path[LayeredFs::SdTreePathCapacity] = {};
     FsDirEntryType type = FsDirEntryType_Dir;
     return forwarding_active_ && serviceIsActive(&sd_.s) &&
-           formatLayeredFsRomfsReplacePath(program_id, path) &&
+           formatLayeredFsRomfsReplacePath(program_id, root, path) &&
            R_SUCCEEDED(fsFsGetEntryType(&sd_, path, &type)) &&
            type == FsDirEntryType_File;
 }

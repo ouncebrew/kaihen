@@ -6,7 +6,7 @@ only the `kaihen/` folders below, never `atmosphere/`.
 
 ## Where a game's mods go
 
-Each game's mods go in `sdmc:/kaihen/contents/<folder-id>/`. The folder ID
+Each game's mods go in `sdmc:/kaihen/contents/<folder_id>/`. The folder ID
 is the program ID the game runs with on Switch 2, with its last three
 digits set to `000`:
 
@@ -20,6 +20,12 @@ digits set to `000`:
 To find a game's folder, launch the game once and read
 `sdmc:/kaihen/layeredfs/status.txt`. Its last line names the folder that
 the game's mods were read from.
+
+A hotkey-bound launch target can use a different LayeredFS root for up to
+four titles. While its button is held before launch, that root replaces
+their `contents/<folder_id>/` folders for ExeFS and RomFS; without a held
+target button, the folder above is used as usual. See
+`../hen/README.md` for configuring `sdmc:/kaihen/config/targets.ini`.
 
 ## What a mod can replace
 
@@ -156,9 +162,9 @@ There is no file count limit. An unread file costs only its range records
 and its name relative to the title's romfs folder in the view region that HEN
 reserved in FS's heap; the view stores the folder and the cache path once.
 HEN grows FS's heap by `FsHeapExpansion` (6 MiB, `fs_image.hpp`), of which
-the views get all but the first 0x2e000 bytes or so. A view that does not fit
-is not published, and the game starts without it. HEN's own 8 MiB heap holds
-the catalog, ranges and view bytes while it prepares a view.
+the views get `0x10a000` bytes less than the full expansion. A view that
+does not fit is not published, and the game starts without it. HEN's own
+8 MiB heap holds the catalog, ranges and view bytes while it prepares a view.
 
 ## ExeFS views
 
@@ -209,7 +215,7 @@ at the next mount.
   branches does not prove quiescence.
 - The built-in image must fit its eight code pages (32768 bytes,
   `BUILTIN_CODE_SIZE`); the build
-  checks this.
+  checks this and prints the image's size.
 
 ## Resident images
 
