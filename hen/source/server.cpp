@@ -1530,10 +1530,14 @@ Result HenServer::finishTakeover(const HenReloadFinish& finish) {
     if (!old_hen_process_ || takeover_finished_ || !game_.started()) {
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     }
-    layeredfs_.setCarry(finish.layeredfs);
+    HenLayeredFsCarry carry = finish.layeredfs;
+    if (carry.state == HenLayeredFsCarryState_Reusable &&
+        carry.codefs_table_size != sizeof(LayeredFs::CodeFsBindingTable))
+        carry.state = HenLayeredFsCarryState_Unusable;
+    layeredfs_.setCarry(carry);
     reload_status_.reload_count = finish.reload_count;
     reload_status_.result = finish.result;
-    takeover_clean_ = finish.layeredfs.state != HenLayeredFsCarryState_Unusable;
+    takeover_clean_ = carry.state != HenLayeredFsCarryState_Unusable;
     takeover_finished_ = true;
     takeover_deadline_ = armGetSystemTick() + armNsToTicks(TakeoverNs);
     return 0;
