@@ -107,7 +107,22 @@ void formatFolderId(char* out, uint64_t program_id) {
     *out = '\0';
 }
 
-bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id) {
+bool formatLoosePath(char (&path)[CodeFsModPathCapacity], uint64_t program_id,
+                     const char* root) {
+    if (root) {
+        size_t length = 0;
+        while (length < CodeFsModPathCapacity && root[length]) {
+            path[length] = root[length];
+            length++;
+        }
+        constexpr char Suffix[] = "/exefs";
+        if (!length || length == CodeFsModPathCapacity ||
+            length + sizeof(Suffix) > CodeFsModPathCapacity)
+            return false;
+        for (size_t index = 0; index < sizeof(Suffix); index++)
+            path[length + index] = Suffix[index];
+        return true;
+    }
     if (!isCodeFsProgramId(program_id)) return false;
     size_t position = 0;
     for (size_t index = 0; PathPrefix[index]; index++) {
@@ -505,7 +520,7 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      CodeFsMountWorkspace* workspace,
                                      bool add_module,
                                      const CodeFsModuleFolders* folders,
-                                     bool serve_creport) {
+                                     bool serve_creport, const char* root) {
     const CodeFsScanResult no_scan = {CodeFsScanStatus::InvalidInput, 0};
     if (!native_filesystem || !sd_filesystem || !workspace) {
         return {CodeFsMountStatus::InvalidInput,
@@ -514,7 +529,7 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
     }
 
     resetWorkspace(workspace);
-    if (!formatLoosePath(workspace->loose_path, requested_program_id) ||
+    if (!formatLoosePath(workspace->loose_path, requested_program_id, root) ||
         !formatPackagePath(workspace->loose_path, workspace->package_path)) {
         return {CodeFsMountStatus::NativeOnly,
                 CodeFsIdentityStatus::NotChecked, no_scan,

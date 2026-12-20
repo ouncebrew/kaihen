@@ -35,8 +35,18 @@ static_assert(offsetof(FsDirectoryEntry, type) ==
 static_assert(offsetof(FsDirectoryEntry, file_size) ==
               offsetof(LayeredFs::CodeFsDirectoryEntry, file_size));
 
-bool formatRootPath(u64 program_id,
+bool formatRootPath(u64 program_id, const char* root,
                     char (&path)[LayeredFs::SdTreePathCapacity]) {
+    if (root) {
+        const size_t length = std::strlen(root);
+        constexpr char Suffix[] = "/romfs";
+        if (!length || root[0] != '/' ||
+            length + sizeof(Suffix) > sizeof(path))
+            return false;
+        std::memcpy(path, root, length);
+        std::memcpy(path + length, Suffix, sizeof(Suffix));
+        return true;
+    }
     const u64 folder_id = LayeredFs::contentsFolderId(program_id);
     if (!folder_id) return false;
 
@@ -164,13 +174,14 @@ bool LayeredFsLooseCatalog::add(const char* path, u64 size,
 }
 
 LayeredFs::SdTreeScanResult scanLayeredFsLooseFiles(
-    FsFileSystem* sd, u64 program_id, LayeredFsLooseCatalog* catalog) {
+    FsFileSystem* sd, u64 program_id, const char* root,
+    LayeredFsLooseCatalog* catalog) {
     if (!sd || !catalog)
         return {LayeredFs::SdTreeScanStatus::InvalidInput, 0, 0, 0};
     catalog->clear();
 
-    char root[LayeredFs::SdTreePathCapacity] = {};
-    if (!formatRootPath(program_id, root))
+    char path[LayeredFs::SdTreePathCapacity] = {};
+    if (!formatRootPath(program_id, root, path))
         return {LayeredFs::SdTreeScanStatus::InvalidInput, 0, 0, 0};
     auto* scratch = new (std::nothrow) ScanScratch;
     if (!scratch)
@@ -182,7 +193,7 @@ LayeredFs::SdTreeScanResult scanLayeredFsLooseFiles(
     };
     // No entry limit: the catalog grows until HEN runs out of memory.
     LayeredFs::SdTreeScanResult result = LayeredFs::scanSdTree(
-        sd, root, methods, &scratch->entry, scratch->path, SIZE_MAX,
+        sd, path, methods, &scratch->entry, scratch->path, SIZE_MAX,
         recordFile, catalog);
     delete scratch;
 
@@ -196,8 +207,9 @@ LayeredFs::SdTreeScanResult scanLayeredFsLooseFiles(
 }
 
 bool formatLayeredFsRomfsRoot(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]) {
-    return formatRootPath(program_id, output);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]) {
+    return formatRootPath(program_id, root, output);
 }
 
 namespace {
@@ -205,8 +217,9 @@ namespace {
 /// Formats a path beside the romfs folder: ".../romfs" + suffix.
 template <size_t SuffixSize>
 bool formatBesideRoot(u64 program_id, const char (&suffix)[SuffixSize],
+                      const char* root,
                       char (&output)[LayeredFs::SdTreePathCapacity]) {
-    if (!formatRootPath(program_id, output)) return false;
+    if (!formatRootPath(program_id, root, output)) return false;
     const size_t length = std::strlen(output);
     if (length + SuffixSize > sizeof(output)) return false;
     std::memcpy(output + length, suffix, SuffixSize);
@@ -216,11 +229,13 @@ bool formatBesideRoot(u64 program_id, const char (&suffix)[SuffixSize],
 } // namespace
 
 bool formatLayeredFsRomfsImagePath(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]) {
-    return formatBesideRoot(program_id, ".bin", output);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]) {
+    return formatBesideRoot(program_id, ".bin", root, output);
 }
 
 bool formatLayeredFsRomfsReplacePath(
-    u64 program_id, char (&output)[LayeredFs::SdTreePathCapacity]) {
-    return formatBesideRoot(program_id, ".replace", output);
+    u64 program_id, const char* root,
+    char (&output)[LayeredFs::SdTreePathCapacity]) {
+    return formatBesideRoot(program_id, ".replace", root, output);
 }

@@ -24,7 +24,10 @@
 namespace LayeredFs {
 
 constexpr size_t CodeFsMaxFiles = 64;
-constexpr size_t CodeFsModPathCapacity = 80;
+constexpr size_t CodeFsModPathCapacity = 256;
+/// The longest launch target root that leaves room for "/exefs.nsp".
+constexpr size_t CodeFsLaunchTargetRootCapacity =
+    CodeFsModPathCapacity - sizeof("/exefs.nsp") + 1;
 constexpr size_t CodeFsMaxPatches = 64;
 /// kaiHEN's attach module and the plugins': Loader has ten subsdk slots.
 constexpr size_t CodeFsMaxModules = 10;
@@ -89,6 +92,9 @@ struct CodeFsMountWorkspace {
     char text[CodeFsTextCapacity];
     char package_path[CodeFsModPathCapacity];
     char patch_scan_path[SdTreePathCapacity];
+    /// The launch target root copied from the binding table, which HEN may
+    /// clear while the view is being built.
+    char target_root[CodeFsLaunchTargetRootCapacity];
     size_t loose_count;
     size_t package_count;
     bool has_package;
@@ -140,7 +146,8 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      CodeFsMountWorkspace* workspace,
                                      bool add_module = false,
                                      const CodeFsModuleFolders* folders = nullptr,
-                                     bool serve_creport = false);
+                                     bool serve_creport = false,
+                                     const char* root = nullptr);
 
 /// nx-hbloader on the SD card, as the release installs it.
 inline constexpr char HomebrewLoaderPath[] = "/kaihen/bin/game/main";
