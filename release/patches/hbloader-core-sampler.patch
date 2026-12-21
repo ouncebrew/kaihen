@@ -15,7 +15,7 @@ index 5977a16..6d41333 100644
 +// module samples the game's cores (attach/source/attach.c); a homebrew
 +// program runs in this loader's process instead, so the loader starts the
 +// same sampler here: one thread, at the policy's lowest priority, that visits
-+// each of the process's cores in turn, 100 ms on each, and keeps the result
++// each of the process's cores in turn, 50 ms on each, and keeps the result
 +// in g_cpu_load. Status Monitor finds the block through ro:dmnt by its magic
 +// ("HKCPULD1", version 1) and only reads it. The thread is created with
 +// svcCreateThread, not threadCreate, so its TLS slot has no libnx ThreadVars:
@@ -25,7 +25,7 @@ index 5977a16..6d41333 100644
 +constexpr u64 CpuLoadMagic = UINT64_C(0x31444C5550434B48); // "HKCPULD1"
 +constexpr u32 CpuLoadVersion = 1;
 +constexpr int CpuLoadCores = 8;
-+constexpr s64 CpuSampleNs = 100000000; // each core's window: 100 ms
++constexpr s64 CpuSampleNs = 50000000;  // each core's window: 50 ms
 +constexpr s64 CpuSettleNs = 1000000;   // waits for the move to a core: 1 ms
 +
 +struct CpuLoad {

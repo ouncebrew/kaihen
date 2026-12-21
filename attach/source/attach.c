@@ -95,7 +95,7 @@ static void attach(void) {
 __attribute__((visibility("hidden"), section(".data.kaihen_cpu"), aligned(64)))
 volatile KaihenBlocks kaihenBlocks = { 0 };
 
-#define CPU_SAMPLE_NS   100000000LL   /* each core's window: 100 ms */
+#define CPU_SAMPLE_NS    50000000LL   /* each core's window: 50 ms */
 #define CPU_SETTLE_NS     1000000LL   /* waits for the move to a core: 1 ms */
 
 static __attribute__((aligned(16))) u8 s_samplerStack[0x1000];
@@ -140,7 +140,7 @@ static void sampler(void* arg) {
             kaihenCpuLoad.updated[core] = t1;
             __atomic_add_fetch(&kaihenCpuLoad.seq, 1, __ATOMIC_RELEASE);   /* even: done */
 #if KAIHEN_ATTACH_FPS
-            kaihenFpsPoll();   // (every 100 ms: the SDK's present variables, once filled)
+            kaihenFpsPoll();   // (every 50 ms: the SDK's present variables, once filled)
 #endif
         }
     }

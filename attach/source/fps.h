@@ -84,6 +84,6 @@ extern volatile KaihenBlocks kaihenBlocks;
 /// Points the game's links to the SDK's window present at the frame counter, else the fallbacks (fps.c).
 void kaihenFpsInit(void);
 
-/// Called by the core sampler's thread every 100 ms: takes over the SDK's function-pointer
+/// Called by the core sampler's thread every 50 ms: takes over the SDK's function-pointer
 /// variables for the present functions once the game's graphics has filled them (fps.c).
 void kaihenFpsPoll(void);
