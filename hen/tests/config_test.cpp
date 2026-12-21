@@ -33,9 +33,26 @@ void testDefaults() {
     KaihenConfigProblems problems;
     const KaihenConfig config = parse("", &problems);
     assert(config.layeredfs_enabled);
-    assert(!config.modules_attach);
+    assert(config.modules_attach);
     assert(config.hbloader_override_button == KaihenButton_R);
+    assert(!config.log_sd);
     assert(!problems.malformed_lines && !problems.invalid_values);
+}
+
+void testLogSetting() {
+    KaihenConfigProblems problems;
+    KaihenConfig config = parse("[log]\nsd = 1\n", &problems);
+    assert(config.log_sd);
+    assert(!problems.malformed_lines && !problems.invalid_values);
+
+    problems = {};
+    config = parse("[log]\nsd = 0\n", &problems);
+    assert(!config.log_sd);
+    assert(!problems.malformed_lines && !problems.invalid_values);
+
+    problems = {};
+    config = parse("[log]\nsd = maybe\n", &problems);
+    assert(!config.log_sd && problems.invalid_values == 1);
 }
 
 void testSettings() {
@@ -123,7 +140,7 @@ void testModulesAndGames() {
         "[game.zz00486024dec000]\n"
         "attach = maybe\n",
         &problems);
-    assert(!config.modules_attach && config.game_count == 1);
+    assert(config.modules_attach && config.game_count == 1);   // (the default: on)
     assert(problems.ignored_game_sections == 2 && !problems.invalid_values);
 
     // Sections beyond the limit are ignored.
@@ -146,6 +163,7 @@ void testModulesAndGames() {
 int main() {
     testDefaults();
     testSettings();
+    testLogSetting();
     testSectionsScopeKeys();
     testProblemsKeepDefaults();
     testLastValueWins();
