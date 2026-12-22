@@ -333,9 +333,8 @@ CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
         workspace->package_files, CodeFsMaxFiles, &package_count) ==
         CodeFsPackageStatus::Success;
     const bool has_mods = loose_count || workspace->has_package || workspace->patch_count;
-    // Switch 2 games run with 04 program IDs.
     uint64_t module_size = 0;
-    const bool module = add_module && (requested_program_id >> 56) == 0x04 &&
+    const bool module = add_module &&
         sdFileSize(sd_filesystem, file_methods, AttachModulePath, &module_size);
     if (!has_mods && !module) {
         return {CodeFsMountStatus::NativeOnly,

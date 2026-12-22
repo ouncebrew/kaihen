@@ -2,8 +2,8 @@
 
 kaiHEN's attach module, `build/subsdk`. The release installs it as
 `sdmc:/kaihen/bin/attach/subsdk`, and LayeredFS adds it to the code of every
-64-bit Switch 2 game as one more `subsdk` while `[modules] attach` is on
-(`../hen/README.md`). It is on by default: Status Monitor's game cores and
+64-bit game, Switch 2 or Switch 1, as one more `subsdk` while
+`[modules] attach` is on (`../hen/README.md`). It is on by default: Status Monitor's game cores and
 frame rate and plugins that reach the running game, such as a cheat engine,
 need it; `attach = 0` turns it off for every game or for one.
 
@@ -33,7 +33,7 @@ A plugin's threads run only on the system's core (the plugin policy allows
 core 63, which the system places on core 7), and the kernel gives a core's
 idle time only to a thread on that core. So the module also starts one
 thread in the game, at the game's lowest priority, that visits each of the
-game's cores (0-5 on Switch 2) in turn: 50 ms on each, reading the core's
+game's cores (0-5 on Switch 2) in turn: 100 ms on each, reading the core's
 idle ticks before and after. It keeps the result in `kaihenCpuLoad`, the
 first object in the module's data (`attach.ld`), and writes nothing else.
 Status Monitor finds the block through `ro:dmnt` by its magic

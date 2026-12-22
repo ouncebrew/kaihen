@@ -179,7 +179,7 @@ slots, and the mod's take the lowest free ones, in the order of their own
 numbers (`codefs_view.cpp`). With a game that has `subsdk0`, a mod's
 `subsdk9` is served as `subsdk1`. Its file keeps its name on the SD card.
 
-With `[modules] attach` on (`../hen/README.md`), the view of a 64-bit Switch 2
+With `[modules] attach` on (`../hen/README.md`), the view of a 64-bit
 game also gets kaiHEN's attach module, `sdmc:/kaihen/bin/attach/subsdk`, in
 the next free slot after the game's and the mod's modules (`../attach/`).
 Such a game then has a view even without mods. HEN writes the setting and
