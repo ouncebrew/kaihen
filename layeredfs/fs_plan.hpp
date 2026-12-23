@@ -39,6 +39,14 @@ struct FsContinuationHook {
     u32 gatewayTargetOffset;
 };
 
+/// An optional FS hook qualified by a 32-byte signature at its target.
+/// A plan whose image has not been mapped leaves hook.target zero and
+/// installs nothing.
+struct FsSignatureHook {
+    FsContinuationHook hook;
+    u8 signature[32];
+};
+
 /// A thunk that lets a resident call a hooked method's original code.
 struct FsCallableOriginal {
     u64 entry;
@@ -105,6 +113,9 @@ struct FsPlan {
     /// OpenCurrent, OpenProgram, OpenIndexed, then the storage's final
     /// release.
     FsContinuationHook open_hooks[FsOpenHookCount];
+    /// Optional IFileSystemProxy::ProcessMessage hook for multi-core plugin
+    /// session handoff. Leaves hook.target zero when unmapped for this build.
+    FsSignatureHook handoff_hook;
     FsTailLayout tail;
     FsProfile profile;
     FsFingerprint fingerprints[FsFingerprintCount];
