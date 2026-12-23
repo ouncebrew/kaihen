@@ -171,7 +171,8 @@ Result installHandoffHook(Service* ro, Handle fs_process, const FsPlan& plan,
     const u8 zero[16] = {};
     for (unsigned span = 0; span < 2 && R_SUCCEEDED(rc); span++) {
         rc = installSpan(ro, fs_process,
-                         fs_text_base + target.gateway + span * sizeof(zero),
+                         fs_text_base + (span ? plan.handoff_hook.gatewayTail()
+                                              : target.gateway),
                          zero, gateway + span * sizeof(zero), sizeof(zero),
                          true, hook);
     }

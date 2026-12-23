@@ -45,6 +45,14 @@ struct FsContinuationHook {
 struct FsSignatureHook {
     FsContinuationHook hook;
     u8 signature[32];
+    /// Where the gateway's second 16 bytes (the resident's address) go when
+    /// they do not follow the first, or zero. For an image without 48 free
+    /// bytes in a row.
+    u64 gateway_tail = 0;
+
+    constexpr u64 gatewayTail() const {
+        return gateway_tail ? gateway_tail : hook.gateway + 16;
+    }
 };
 
 /// A thunk that lets a resident call a hooked method's original code.
