@@ -160,6 +160,11 @@ bool LayeredFsController::settled() const {
         R_FAILED(status_.result);
 }
 
+bool LayeredFsController::handoffReady() const {
+    return status_.phase == HenLayeredFsPhase_Ready && installation_ &&
+        installation_->handoffReady();
+}
+
 void LayeredFsController::retireViews() {
     if (!installation_ || !overlay_process_id_) return;
     const ounce::RetainedMemoryConfig& memory = game_.memoryChannel();

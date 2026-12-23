@@ -17,7 +17,15 @@ namespace {
 constexpr bool hasTailLayout(const FsPlan& plan) {
     const FsTailLayout& tail = plan.tail;
     const FsContinuationHook& last_open = plan.open_hooks[FsOpenHookCount - 1];
-    return tail.end == plan.text_size &&
+    const FsContinuationHook& handoff = plan.handoff_hook.hook;
+    const bool handoff_ok = !handoff.target ||
+        (handoff.gateway >= plan.text_size - 0x1000 &&
+         handoff.gateway + sizeof(handoff.gatewayImage) ==
+             handoff.continuation &&
+         handoff.continuation + sizeof(handoff.continuationImage) <=
+             plan.codefs_hooks[0].gateway);
+    return handoff_ok &&
+           tail.end == plan.text_size &&
            plan.codefs_hooks[0].gateway >= plan.text_size - 0x1000 &&
            tail.mapped_gateways[1] + 32 == tail.resident_start &&
            tail.end - tail.resident_start == TailImageSize &&

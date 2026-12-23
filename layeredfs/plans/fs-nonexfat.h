@@ -385,6 +385,7 @@ inline constexpr FsPlan NonExfat = {
             16,
         },
     },
+    .handoff_hook = {},
     .tail = {
         .mapped_gateways = {0x23d4c0, 0x23d4e0},
         .resident_start = 0x23d500,
