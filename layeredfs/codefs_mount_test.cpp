@@ -226,7 +226,7 @@ void releaseDirectory(void* object) {
     directory->open = false;
 }
 
-/// kaiHEN's attach module: a 64-bit Switch 2 game gets a view with it even
+/// kaiHEN's attach module: a 64-bit game gets a view with it even
 /// without mods, in the first subsdk slot after the mod's modules.
 void testAttachModule(const CodeFsFileMethods& file_methods,
                       const CodeFsDirectoryMethods& directory_methods,
@@ -264,12 +264,18 @@ void testAttachModule(const CodeFsFileMethods& file_methods,
     assert(result.status == CodeFsMountStatus::NativeOnly && !workspace.module_path[0]);
     policy[0xc] = 1;
 
-    // Only Switch 2 games, which run with 04 program IDs.
+    // A Switch 1 game, which runs with its 01 ID, gets it too.
     const uint64_t switch1_id = 0x0100000000016001ull;
     std::memcpy(policy + 0x90, &switch1_id, sizeof(switch1_id));
     result = prepareCodeFsMount(&native_fs, &sd_fs, switch1_id, file_methods,
                                 directory_methods, &workspace, true);
-    assert(result.status == CodeFsMountStatus::NativeOnly);
+    assert(result.status == CodeFsMountStatus::Ready && workspace.view_count == 4);
+    assert(std::strcmp(workspace.module_path, AttachModulePath) == 0);
+    policy[0xc] = 0;
+    result = prepareCodeFsMount(&native_fs, &sd_fs, switch1_id, file_methods,
+                                directory_methods, &workspace, true);
+    assert(result.status == CodeFsMountStatus::NativeOnly && !workspace.module_path[0]);
+    policy[0xc] = 1;
     std::memcpy(policy + 0x90, &program_id, sizeof(program_id));
 
     // With a mod's module, kaiHEN's takes the next slot.

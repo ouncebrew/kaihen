@@ -38,7 +38,7 @@
 /// none of the request's ranges.
 #define KAIHEN_RESULT_CODE_MISMATCH 0x35c
 
-/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 6.
+/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 7.
 /// The file is not a complete NSO. The running plugin was not stopped.
 #define KAIHEN_RESULT_BAD_PLUGIN_FILE 0x55c
 /// The new process exited, or never asked for its services.
@@ -51,6 +51,9 @@
 /// closing (HenPluginState_Closing). Repeat the action to wait 5 seconds
 /// more, or force it.
 #define KAIHEN_RESULT_PLUGIN_STILL_RUNNING 0xd5c
+/// The plugin requested multi-core mode in toolbox.json, which requires
+/// LayeredFS's FS handoff broker on a supported FS build.
+#define KAIHEN_RESULT_MULTICORE_UNAVAILABLE 0xf5c
 
 typedef struct {
     char name[HEN_PLUGIN_NAME_SIZE];

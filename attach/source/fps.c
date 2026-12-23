@@ -14,7 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The game's frame rate, for Status Monitor (build/subsdk_fps only).
+// The game's frame rate, for Status Monitor.
 //
 // At the module's initializer (after rtld bound every module), the game's
 // modules are read from their dynamic sections. The first module that defines
@@ -25,12 +25,13 @@
 // windowPresentWatched: it notes the picture and calls the real function.
 // Only without such links, two fallbacks: the links to nvnBootstrapLoader,
 // whose present functions are handed out watched, and the SDK's own
-// function-pointer variables for those functions (kaihenFpsPoll).
+// function-pointer variables for those functions (pollPresentVars). Only the
+// variables need a thread: a game without them gets none.
 // Nothing is called on a guess: a module whose tables don't check out is left
 // alone, and only defined symbols are used as the real functions.
 //
-// The count goes into kaihenFps (fps.h), beside the core sampler's block at
-// the start of the module's data; Status Monitor reads it through ro:dmnt.
+// The count goes into kaihenFps (fps.h), at the start of the module's data;
+// Status Monitor reads it through ro:dmnt.
 #include <string.h>
 #include <switch/types.h>
 #include <switch/result.h>
@@ -55,6 +56,10 @@ typedef void* (*GetProcFn)(void* device, const char* name);
 // function with more arguments, or with some in vector registers, gets them unchanged.
 typedef u64 (*PresentFn)(u64, u64, u64, u64, u64, u64, u64, u64);
 #define GENERAL_REGS __attribute__((target("general-regs-only")))
+
+/// First in the module's data (attach.ld): the start of its read-write region.
+__attribute__((section(".data.kaihen_fps"), aligned(64)))
+static volatile KaihenFps kaihenFps = { 0 };
 
 static BootstrapFn s_realBootstrap;
 static GetProcFn   s_realGetProc;
@@ -324,7 +329,7 @@ static u32 relink(const Module* m, const char* name, uintptr_t to) {
 // The SDK's own function-pointer variables. A game that draws through the SDK's graphics
 // library calls NVN through variables the SDK fills when its graphics starts (after this
 // module's initializer), not through nvnBootstrapLoader. Each module's defined variable whose
-// name ends with nvnQueuePresentTexture(Sync) is watched by kaihenFpsPoll: once it holds a
+// name ends with nvnQueuePresentTexture(Sync) is watched by pollPresentVars: once it holds a
 // function, the function is kept and the variable pointed at the present watcher.
 //-----------------------------------------------------------------------------
 enum { kMaxVars = 4 };
@@ -355,7 +360,7 @@ static void findPresentVars(const Module* m) {
     }
 }
 
-void kaihenFpsPoll(void) {
+static void pollPresentVars(void) {
     for (u32 i = 0; i < s_presentVars; i++) {
         const uintptr_t cur = __atomic_load_n(s_presentVar[i], __ATOMIC_ACQUIRE);
         const uintptr_t mine = s_presentVarSync[i] ? (uintptr_t)&presentSyncWatched : (uintptr_t)&presentWatched;
@@ -365,6 +370,35 @@ void kaihenFpsPoll(void) {
         __atomic_store_n(s_presentVar[i], mine, __ATOMIC_RELEASE);
         kaihenFps.status |= KAIHEN_FPS_VARIABLE;
     }
+}
+
+#define POLL_NS 50000000LL   /* 50 ms */
+
+static __attribute__((aligned(16))) u8 s_pollStack[0x1000];
+
+/// Only system calls: the thread has no thread state of the game's SDK.
+static void pollThread(void* arg) {
+    (void)arg;
+    for (;;) {
+        pollPresentVars();
+        svcSleepThread(POLL_NS);
+    }
+}
+
+/// Starts pollThread at the game's lowest priority, on its default core. Without the thread the
+/// variables are not watched, and nothing else changes.
+static void startPollThread(void) {
+    u64 priorities = 0;
+    if (R_FAILED(svcGetInfo(&priorities, InfoType_PriorityMask, CUR_PROCESS_HANDLE, 0)) || !priorities)
+        return;
+    int lowest = 63;   /* the highest number is the lowest priority */
+    while (!(priorities & (1ull << lowest)))
+        lowest--;
+    Handle thread = INVALID_HANDLE;
+    if (R_FAILED(svcCreateThread(&thread, (void*)pollThread, NULL, s_pollStack + sizeof(s_pollStack), lowest, -2)))
+        return;
+    svcStartThread(thread);
+    svcCloseHandle(thread);   /* (a started thread runs on; only our handle goes) */
 }
 
 void kaihenFpsInit(void) {
@@ -415,9 +449,11 @@ void kaihenFpsInit(void) {
     if (kaihenFps.status & KAIHEN_FPS_WINDOW)
         return;   // (counted there: nothing else of the game is changed)
 
-    // Fallbacks. The SDK's present variables (taken over by kaihenFpsPoll once filled)...
+    // Fallbacks. The SDK's present variables (taken over by pollPresentVars once filled)...
     for (u32 i = 0; i < count; i++)
         findPresentVars(&mods[i]);
+    if (s_presentVars)
+        startPollThread();
     // ...and the SDK's nvnBootstrapLoader, then every link to it
     uintptr_t real = 0;
     for (u32 i = 0; i < count && !real; i++)

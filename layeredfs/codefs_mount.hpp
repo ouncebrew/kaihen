@@ -85,9 +85,9 @@ static_assert(sizeof(AttachModulePath) <= CodeFsModPathCapacity);
 /// This function does not install a hook or publish the workspace to readers.
 /// The caller owns its FS-heap allocation and must retain it for the object's
 /// full lifetime. It must call the unhooked FS methods to avoid recursion.
-/// With @p add_module, a 64-bit Switch 2 game's view also gets kaiHEN's
-/// attach module (AttachModulePath), when that file exists: such a game gets
-/// a view even without mods.
+/// With @p add_module, a 64-bit game's view, Switch 2 or Switch 1, also gets
+/// kaiHEN's attach module (AttachModulePath), when that file exists: such a
+/// game gets a view even without mods.
 CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      void* sd_filesystem,
                                      uint64_t requested_program_id,
