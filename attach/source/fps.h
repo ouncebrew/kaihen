@@ -14,28 +14,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The blocks the attach module publishes for Status Monitor, at the start of
-// its data (attach.ld), which Status Monitor reads through ro:dmnt: the core
-// sampler's (KaihenCpuLoad, at offset 0) and the frame rate's (KaihenFps, at
-// offset 0x100; its magic is set only by build/subsdk_fps).
+// The frame rate's block that the attach module publishes for Status Monitor,
+// at the start of its read-write data (attach.ld). Status Monitor reads it
+// through ro:dmnt.
 #pragma once
 #include <switch/types.h>
-
-#define KAIHEN_CPU_MAGIC   0x31444C5550434B48ull   /* "HKCPULD1" */
-#define KAIHEN_CPU_VERSION 1u
-#define KAIHEN_CPU_CORES   8
-
-/// Read by Status Monitor (keep the layout: version 1).
-typedef struct {
-    u64 magic;                       ///< KAIHEN_CPU_MAGIC (set at start, sampler or not)
-    u32 version;                     ///< KAIHEN_CPU_VERSION
-    u32 core_mask;                   ///< cores sampled (the game's, of 0-7)
-    u32 seq;                         ///< odd while a core is being written
-    u32 status;                      ///< 0: sampling; else why its thread could not start
-    u64 idle[KAIHEN_CPU_CORES];      ///< idle ticks over the core's last window
-    u64 window[KAIHEN_CPU_CORES];    ///< that window, in system ticks
-    u64 updated[KAIHEN_CPU_CORES];   ///< system tick it was taken (0: never)
-} KaihenCpuLoad;
 
 #define KAIHEN_FPS_MAGIC   0x3130305350464B48ull   /* "HKFPS001" */
 #define KAIHEN_FPS_VERSION 2u
@@ -51,7 +34,7 @@ typedef struct {
 
 /// Read by Status Monitor (keep the layout: version 2).
 typedef struct {
-    u64 magic;                       ///< KAIHEN_FPS_MAGIC (build/subsdk_fps only)
+    u64 magic;                       ///< KAIHEN_FPS_MAGIC
     u32 version;                     ///< KAIHEN_FPS_VERSION
     u32 status;                      ///< KAIHEN_FPS_* bits
     u32 seq;                         ///< odd while being written
@@ -67,23 +50,7 @@ typedef struct {
     u32 reserved;                    ///< 0
 } KaihenFps;
 
-typedef struct {
-    KaihenCpuLoad cpu;
-    u8 pad[0x100 - sizeof(KaihenCpuLoad)];
-    KaihenFps fps;
-} KaihenBlocks;
-
-_Static_assert(sizeof(KaihenCpuLoad) == 0xd8, "KaihenCpuLoad version 1");
-_Static_assert(__builtin_offsetof(KaihenBlocks, fps) == 0x100, "KaihenFps at 0x100");
 _Static_assert(__builtin_offsetof(KaihenFps, reserved) == 0x70, "KaihenFps version 2");
-
-extern volatile KaihenBlocks kaihenBlocks;
-#define kaihenCpuLoad (kaihenBlocks.cpu)
-#define kaihenFps     (kaihenBlocks.fps)
 
 /// Points the game's links to the SDK's window present at the frame counter, else the fallbacks (fps.c).
 void kaihenFpsInit(void);
-
-/// Called by the core sampler's thread every 50 ms: takes over the SDK's function-pointer
-/// variables for the present functions once the game's graphics has filled them (fps.c).
-void kaihenFpsPoll(void);

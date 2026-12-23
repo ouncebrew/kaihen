@@ -113,7 +113,11 @@ must match. It then:
    there, maps it executable and runs its self-test
    (`layeredfsMappedSelfTest`);
 3. moves the entries to the mapped image and installs the RomFS open and
-   release hooks and the CodeFS hooks (`codefs_hooks`).
+   release hooks and the CodeFS hooks (`codefs_hooks`), then the handoff
+   hook that multi-core plugins start through (`handoff_broker`). Both FS
+   builds of 23.0.1 have one. The build without the exFAT driver has no 48
+   free bytes in a row for it, so its spans sit in the free halves of three
+   CodeFS continuation slots (`gateway_tail` in `fs_plan.hpp`).
 
 HEN prepares a title's view while PM holds its launch, stages it in FS heap
 as an immutable context and asks an FS worker to publish it through the
@@ -179,7 +183,7 @@ slots, and the mod's take the lowest free ones, in the order of their own
 numbers (`codefs_view.cpp`). With a game that has `subsdk0`, a mod's
 `subsdk9` is served as `subsdk1`. Its file keeps its name on the SD card.
 
-With `[modules] attach` on (`../hen/README.md`), the view of a 64-bit Switch 2
+With `[modules] attach` on (`../hen/README.md`), the view of a 64-bit
 game also gets kaiHEN's attach module, `sdmc:/kaihen/bin/attach/subsdk`, in
 the next free slot after the game's and the mod's modules (`../attach/`).
 Such a game then has a view even without mods. HEN writes the setting and
@@ -207,7 +211,7 @@ at the next mount.
 - Staged code, gateways and mappings stay in FS until the FS process exits,
   because an FS worker may still be running in them. Restoring the entry
   branches does not prove quiescence.
-- The built-in image must fit its eight code pages (32768 bytes,
+- The built-in image must fit its nine code pages (36864 bytes,
   `BUILTIN_CODE_SIZE`); the build
   checks this.
 
