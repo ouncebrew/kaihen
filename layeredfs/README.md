@@ -207,7 +207,7 @@ at the next mount.
 - Staged code, gateways and mappings stay in FS until the FS process exits,
   because an FS worker may still be running in them. Restoring the entry
   branches does not prove quiescence.
-- The built-in image must fit its eight code pages (32768 bytes,
+- The built-in image must fit its nine code pages (36864 bytes,
   `BUILTIN_CODE_SIZE`); the build
   checks this.
 

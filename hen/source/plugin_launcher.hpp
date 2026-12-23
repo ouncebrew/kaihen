@@ -38,6 +38,10 @@
 /// waiting for Loader, and Loader for this thread.
 class PluginLauncher {
   public:
+    /// The multi-core system program (bsdsocket: System Pool, cores 0..7,
+    /// SVC 0x50/0x51) used by plugins that opt into "multicore": true.
+    static constexpr u64 MulticoreProgramId = 0x0400000000000012ull;
+
     struct Request {
         HenPluginName name;
         HenPluginAction action;
@@ -49,6 +53,8 @@ class PluginLauncher {
         /// when the process was not stopped, unless an exit request that
         /// the plugin has not answered still uses it.
         Handle old_control;
+        /// True when LayeredFS's FS handoff broker hook is installed.
+        bool handoff_ready;
     };
 
     struct Outcome {
@@ -136,7 +142,7 @@ class PluginLauncher {
     Result openProcessManager();
     Result checkExecutable(const char* path);
     Result preparePackage();
-    Result writePackage();
+    Result writePackage(u64 target_program, SignedPolicy& target_policy);
     Result stopOldProcess();
     Result waitForExit(bool* out_refused);
     Result sendExitRequest(u64 process, Handle control, bool takes_control);
@@ -151,7 +157,7 @@ class PluginLauncher {
     Result startThreadAndHandOff(HandoffCall** call, u64 process);
     static Result adoptPlugin(HandoffCall& call);
     static Result adoptHen(HandoffCall& call);
-    Result handOff(u64 process);
+    Result handOff(u64 process, Handle broker_client);
     bool abandonHandOff(HandoffCall& call, u64 process);
     Result terminate(u64 process);
 
@@ -169,6 +175,8 @@ class PluginLauncher {
     Outcome outcome_ = {};
     // Too large for the thread's stack.
     SignedPolicy policy_ = {};
+    SignedPolicy multicore_policy_ = {};
+    bool request_multicore_ = false;
     char executable_path_[FS_MAX_PATH] = {};
     char package_path_[FS_MAX_PATH] = {};
     char package_name_[FS_MAX_PATH] = {};
