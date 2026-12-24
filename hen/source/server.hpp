@@ -272,7 +272,6 @@ class HenServer {
     bool takeover_clean_ = false;
     struct QueuedPlugin {
         HenPluginName name = {};
-        bool multicore = false;
     };
     /// The plugins to start after a reload or at boot, or null.
     QueuedPlugin* reload_plugins_ = nullptr;
@@ -286,7 +285,7 @@ class HenServer {
     /// is over, and reload_plugins_ then holds them (boot_plugins_listed_).
     bool boot_plugins_taken_ = false;
     bool boot_plugins_listed_ = false;
-    /// How long boot waits for LayeredFS before starting a multi-core plugin.
+    /// How long boot waits for LayeredFS before starting the plugins.
     u64 boot_layeredfs_deadline_ = 0;
     /// plugin-status.txt's text, built as the plugins are started.
     char* boot_status_ = nullptr;

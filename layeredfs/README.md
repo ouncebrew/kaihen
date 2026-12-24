@@ -186,7 +186,8 @@ numbers (`codefs_view.cpp`). With a game that has `subsdk0`, a mod's
 With `[modules] attach` on (`../hen/README.md`), the view of a 64-bit
 game also gets kaiHEN's attach module, `sdmc:/kaihen/bin/attach/subsdk`, in
 the next free slot after the game's and the mod's modules (`../attach/`).
-Such a game then has a view even without mods. HEN writes the setting and
+After it come the plugins with `"attach": true` in `toolbox.json`, while there
+are free slots (`../attach/README.md`). Such a game then has a view even without mods. HEN writes the setting and
 the games that override it into the resident's binding table before it
 turns forwarding on.
 

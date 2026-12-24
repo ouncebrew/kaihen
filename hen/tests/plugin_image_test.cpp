@@ -76,33 +76,31 @@ void testStatusLimits() {
     assert(!ounce::isCompletePluginStatus(text, ounce::MaxStatusPlugins));
 }
 
-void testToolboxMulticore() {
+void testToolbox() {
     ounce::PluginToolbox toolbox;
     const char empty[] = "{}";
     assert(ounce::parsePluginToolbox(empty, sizeof(empty) - 1, &toolbox));
-    assert(!toolbox.requires_reboot && toolbox.load_priority == 50 && !toolbox.multicore);
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 50 && !toolbox.attach);
 
-    const char enabled[] = R"({"load_priority": 10, "multicore": true, "requires_reboot": false})";
+    // Unknown keys are skipped, like the byte order mark.
+    const char enabled[] = "\xEF\xBB\xBF{\"load_priority\": 10, \"attach\": true, "
+                           "\"attached\": false, \"multicore\": false}";
     assert(ounce::parsePluginToolbox(enabled, sizeof(enabled) - 1, &toolbox));
-    assert(!toolbox.requires_reboot && toolbox.load_priority == 10 && toolbox.multicore);
-
-    const char disabled[] = R"({"multicore": false})";
-    assert(ounce::parsePluginToolbox(disabled, sizeof(disabled) - 1, &toolbox));
-    assert(!toolbox.multicore);
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 10 && toolbox.attach);
 
     // Wrong types keep defaults.
-    const char wrong_type[] = R"({"multicore": 1, "load_priority": 25})";
+    const char wrong_type[] = R"({"attach": 1, "load_priority": 25})";
     assert(ounce::parsePluginToolbox(wrong_type, sizeof(wrong_type) - 1, &toolbox));
-    assert(!toolbox.multicore && toolbox.load_priority == 25);
+    assert(!toolbox.attach && toolbox.load_priority == 25);
 
-    const char wrong_string[] = R"({"multicore": "true"})";
+    const char wrong_string[] = R"({"attach": "true"})";
     assert(ounce::parsePluginToolbox(wrong_string, sizeof(wrong_string) - 1, &toolbox));
-    assert(!toolbox.multicore);
+    assert(!toolbox.attach);
 
     // Malformed JSON resets everything to defaults.
-    const char malformed[] = R"({"multicore": true)";
+    const char malformed[] = R"({"attach": true)";
     assert(!ounce::parsePluginToolbox(malformed, sizeof(malformed) - 1, &toolbox));
-    assert(!toolbox.multicore && toolbox.load_priority == 50);
+    assert(!toolbox.attach && toolbox.load_priority == 50);
 }
 
 } // namespace
@@ -112,6 +110,6 @@ int main() {
     testStatusFile();
     testNames();
     testStatusLimits();
-    testToolboxMulticore();
+    testToolbox();
     return 0;
 }

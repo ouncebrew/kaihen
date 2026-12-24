@@ -72,7 +72,6 @@ sdout: all $(HBLOADER_MAIN) $(BASE_ZIP)
 	cp ro/build/main $(SDOUT)/kaihen/bin/ro/main
 	cp hen/build/main $(SDOUT)/kaihen/bin/hen/main
 	cp attach/build/subsdk $(SDOUT)/kaihen/bin/attach/subsdk
-	cp attach/build/subsdk $(SDOUT)/kaihen/bin/attach/subsdk_fps
 	cp $(HBLOADER_MAIN) $(SDOUT)/kaihen/bin/game/main
 	cp bootstrap/build/bootstrap.bin $(SDOUT)/kaihen/bootstrap.bin
 	rm -rf $(BASE_DIR)

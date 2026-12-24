@@ -124,8 +124,8 @@ PluginFolder inspectFolder(FsFileSystem* sd, const char* name) {
     }
     const PluginToolbox toolbox = readPluginToolbox(sd, name);
     folder.load_priority = toolbox.load_priority;
-    folder.multicore = toolbox.multicore;
     folder.state = hasManualFlag(sd, name) ? PluginFolderState_Manual
+                 : toolbox.attach          ? PluginFolderState_Attach
                                            : PluginFolderState_Start;
     return folder;
 }

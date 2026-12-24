@@ -7,8 +7,7 @@ LIBOUNCE ?= $(DEVKITPRO)/libounce
 include $(LIBOUNCE)/switch2_cpu.mk
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
 OUT := build
-# -ffixed-x18: x18 is the platform's register (as kaiHEN's hbloader keeps it); the frame counter's
-# watchers run on the game's own threads, between the game and its SDK.
+# -ffixed-x18: x18 is the platform's register (as kaiHEN's hbloader keeps it).
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIC -ffixed-x18
 CFLAGS := $(ARCH) -std=gnu11 -O2 -Wall -Wextra -Werror -fvisibility=hidden \
     -ffunction-sections -fno-stack-protector -MMD -MP \
@@ -28,11 +27,11 @@ $(OUT)/%.o: source/%.s | $(OUT)
 # A shared object without startup files. rtld relocates it, binds its
 # imports from the game's SDK and runs kaihenAttachInit as its DT_INIT. The
 # static libraries' symbols stay local to the module.
-$(OUT)/attach.elf: $(OUT)/crt0.o $(OUT)/attach.o $(OUT)/fps.o attach.ld
+$(OUT)/attach.elf: $(OUT)/crt0.o $(OUT)/attach.o attach.ld
 	$(PREFIX)gcc $(ARCH) -nostartfiles -shared -Wl,-T,attach.ld -Wl,--gc-sections \
 	    -Wl,-z,text -Wl,--build-id=sha1 -Wl,--hash-style=sysv -Wl,-init=kaihenAttachInit \
 	    -Wl,-Bsymbolic -Wl,--exclude-libs=ALL \
-	    $(OUT)/crt0.o $(OUT)/attach.o $(OUT)/fps.o -L$(LIBOUNCE)/lib -lounce_core -lc -lgcc -o $@
+	    $(OUT)/crt0.o $(OUT)/attach.o -L$(LIBOUNCE)/lib -lounce_core -lc -lgcc -o $@
 
 $(OUT)/subsdk: $(OUT)/attach.elf
 	$(DEVKITPRO)/tools/bin/elf2nso $< $@

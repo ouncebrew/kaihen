@@ -19,6 +19,7 @@
 #include <new>
 #include <switch/arm/counter.h>
 #include "plugin_launcher.hpp"
+#include "log.hpp"
 #include "plugin_image.hpp"
 #include "../../common/code_mount_request.hpp"
 #include "../../common/plugin_folder.hpp"
@@ -138,7 +139,6 @@ Result PluginLauncher::begin(const Request& request) {
     outcome_.request = request;
     outcome_.closing = request.old_closing;
     outcome_.new_control = INVALID_HANDLE;
-    request_multicore_ = false;
     finished_.store(false, std::memory_order_relaxed);
     mark(HenPluginStage_None);
     R_TRY(startThread(&thread_, threadMain, this, ActionStackSize));
@@ -203,8 +203,8 @@ Result PluginLauncher::checkExecutable(const char* path) {
 }
 
 /// Moves a loose <name>.nso into its folder first, as the bootstrap does,
-/// reads toolbox.json, and writes the package with the selected program's
-/// signed policy.
+/// reads toolbox.json, and writes the package that startNewProcess launches
+/// first.
 Result PluginLauncher::preparePackage() {
     mark(HenPluginStage_Package);
     const char* name = outcome_.request.name.name;
@@ -215,15 +215,15 @@ Result PluginLauncher::preparePackage() {
         R_SUCCEEDED(moved) ? ounce::readPluginToolbox(&sd, name) : ounce::PluginToolbox{};
     fsFsClose(&sd);
     R_TRY(moved);
-    request_multicore_ = toolbox.multicore;
-    if (request_multicore_ && !outcome_.request.handoff_ready)
-        return KAIHEN_RESULT_MULTICORE_UNAVAILABLE;
+    // A module for games is not a program.
+    R_UNLESS(!toolbox.attach, KAIHEN_RESULT_BAD_PLUGIN_FILE);
     R_UNLESS(ounce::pluginFilePath(executable_path_, sizeof(executable_path_), "", name, ".nso") &&
              ounce::pluginFilePath(package_path_, sizeof(package_path_), "", name, ".nsp") &&
              ounce::pluginFilePath(package_name_, sizeof(package_name_), "@Sdcard:", name, ".nsp"),
              MAKERESULT(Module_Libnx, LibnxError_BadInput));
-    return writePackage(request_multicore_ ? MulticoreProgramId : program_id_,
-                        request_multicore_ ? multicore_policy_ : policy_);
+    const bool multicore = outcome_.request.handoff_ready;
+    return writePackage(multicore ? MulticoreProgramId : program_id_,
+                        multicore ? multicore_policy_ : policy_);
 }
 
 Result PluginLauncher::writePackage(u64 target_program, SignedPolicy& target_policy) {
@@ -382,13 +382,34 @@ Result PluginLauncher::startProcess(u64 process) {
     return rc == ProcessAlreadyStarted ? 0 : rc;
 }
 
+/// Starts the plugin on all cores, which needs LayeredFS's handoff broker. A
+/// plugin that never takes its handles there was built with a libkaihen that
+/// only knows mig:usr, which only HEN's program may register: it starts again
+/// under that program, on one core. So does every plugin without the broker.
 Result PluginLauncher::startNewProcess() {
+    if (outcome_.request.handoff_ready) {
+        bool retry = false;
+        const Result rc = startNewProcessOn(true, &retry);
+        if (!retry) return rc;
+        hen::logWrite("hen plugin %s: no handoff on all cores (0x%x), starting it on one",
+                      outcome_.request.name.name, static_cast<unsigned>(rc));
+        mark(HenPluginStage_Package);
+        R_TRY(writePackage(program_id_, policy_));
+    }
+    return startNewProcessOn(false, nullptr);
+}
+
+/// *out_retry is set when the process ran and is gone, and never took its
+/// handles.
+Result PluginLauncher::startNewProcessOn(bool multicore, bool* out_retry) {
     u64 process = 0;
-    const u64 target_program = request_multicore_ ? MulticoreProgramId : program_id_;
+    const u64 target_program = multicore ? MulticoreProgramId : program_id_;
+    bool started = false;
+    bool adopted = false;
     Handle broker_client = INVALID_HANDLE;
     bool broker_armed = false;
     Result rc = launchProcess(target_program, &process);
-    if (R_SUCCEEDED(rc) && request_multicore_) {
+    if (R_SUCCEEDED(rc) && multicore) {
         Handle broker_server = INVALID_HANDLE;
         rc = svcCreateSession(&broker_server, &broker_client, 0, 0);
         if (R_SUCCEEDED(rc)) {
@@ -405,7 +426,8 @@ Result PluginLauncher::startNewProcess() {
         const Handle client = broker_client;
         broker_client = INVALID_HANDLE;
         broker_armed = false;
-        rc = handOff(process, client);
+        started = true;
+        rc = handOff(process, client, &adopted);
     }
     if (R_FAILED(rc)) {
         const HenPluginStage failed_stage = stage();
@@ -413,6 +435,7 @@ Result PluginLauncher::startNewProcess() {
         ounce::closeHandle(&broker_client);
         // A process that PM will not end is reported, so that HEN lists it.
         if (process && R_FAILED(terminate(process))) outcome_.new_process = process;
+        if (out_retry) *out_retry = started && !adopted && !outcome_.new_process;
         mark(failed_stage);
         return rc;
     }
@@ -649,7 +672,7 @@ Result PluginLauncher::startThreadAndHandOff(HandoffCall** call_link, u64 proces
 /// Gives the plugin its SM session and FS root, as the bootstrap does, and
 /// waits for it to be ready. A plugin that is not ready in time keeps
 /// running without its service.
-Result PluginLauncher::handOff(u64 process, Handle broker_client) {
+Result PluginLauncher::handOff(u64 process, Handle broker_client, bool* out_adopted) {
     mark(HenPluginStage_Handoff);
     auto* allocated = new (std::nothrow) HandoffCall;
     if (!allocated) {
@@ -670,6 +693,7 @@ Result PluginLauncher::handOff(u64 process, Handle broker_client) {
         ounce::closeHandle(&call.session);
         if (R_FAILED(rc)) pluginCancelHandoff(fs_root_);
     }
+    *out_adopted = R_SUCCEEDED(rc);
     if (R_SUCCEEDED(rc)) {
         mark(HenPluginStage_Ready);
         rc = svcSignalEvent(call.release);

@@ -51,9 +51,6 @@
 /// closing (HenPluginState_Closing). Repeat the action to wait 5 seconds
 /// more, or force it.
 #define KAIHEN_RESULT_PLUGIN_STILL_RUNNING 0xd5c
-/// The plugin requested multi-core mode in toolbox.json, which requires
-/// LayeredFS's FS handoff broker on a supported FS build.
-#define KAIHEN_RESULT_MULTICORE_UNAVAILABLE 0xf5c
 
 typedef struct {
     char name[HEN_PLUGIN_NAME_SIZE];

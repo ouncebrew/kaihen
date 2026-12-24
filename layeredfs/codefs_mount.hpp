@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "../common/plugin_toolbox.hpp"
 #include "codefs_identity.hpp"
 #include "codefs_package.hpp"
 #include "codefs_scan.hpp"
@@ -26,6 +27,10 @@ namespace LayeredFs {
 constexpr size_t CodeFsMaxFiles = 64;
 constexpr size_t CodeFsModPathCapacity = 80;
 constexpr size_t CodeFsMaxPatches = 64;
+/// kaiHEN's attach module and the plugins': Loader has ten subsdk slots.
+constexpr size_t CodeFsMaxModules = 10;
+/// Holds /kaihen/plugins/<name>/<name>.nso for the longest name (63).
+constexpr size_t CodeFsModulePathCapacity = 148;
 
 struct CodeFsPatchFile {
     char path[SdTreePathCapacity];
@@ -51,14 +56,18 @@ struct CodeFsMountWorkspace {
     /// For an R launch of a Switch 1 game (prepareCodeFsHomebrewMount): the
     /// SD file served as the game's rtld. Empty for a mod view.
     char rtld_path[CodeFsModPathCapacity];
-    /// The SD file of kaiHEN's attach module when the view has it, else empty.
-    char module_path[CodeFsModPathCapacity];
+    /// The SD files of kaiHEN's attach module and the plugins'.
+    char module_paths[CodeFsMaxModules][CodeFsModulePathCapacity];
+    uint64_t module_sizes[CodeFsMaxModules];
+    /// The toolbox.json that is being read.
+    char toolbox[ounce::MaxToolboxSize];
     char package_path[CodeFsModPathCapacity];
     char patch_scan_path[SdTreePathCapacity];
     size_t loose_count;
     size_t package_count;
     bool has_package;
     size_t patch_count;
+    size_t module_count;
     size_t native_count;
     size_t view_count;
     uint64_t program_id;
@@ -81,13 +90,19 @@ struct CodeFsMountResult {
 inline constexpr char AttachModulePath[] = "/kaihen/bin/attach/subsdk";
 static_assert(sizeof(AttachModulePath) <= CodeFsModPathCapacity);
 
+/// The plugins' folder on the SD card. A plugin whose toolbox.json has
+/// "attach": true is a module that games get after kaiHEN's own, in the order
+/// of the plugins' names, unless the folder has flags/manual.flag.
+inline constexpr char PluginFolderPath[] = "/kaihen/plugins";
+
 /// Prepare an ExeFS view for one *already qualified native* CodeFS object.
 /// This function does not install a hook or publish the workspace to readers.
 /// The caller owns its FS-heap allocation and must retain it for the object's
 /// full lifetime. It must call the unhooked FS methods to avoid recursion.
 /// With @p add_module, a 64-bit game's view, Switch 2 or Switch 1, also gets
-/// kaiHEN's attach module (AttachModulePath), when that file exists: such a
-/// game gets a view even without mods.
+/// kaiHEN's attach module (AttachModulePath) and the plugins'
+/// (PluginFolderPath), when there are such files: such a game gets a view
+/// even without mods. Modules that find no free slot are left out.
 CodeFsMountResult prepareCodeFsMount(void* native_filesystem,
                                      void* sd_filesystem,
                                      uint64_t requested_program_id,

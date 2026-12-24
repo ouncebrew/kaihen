@@ -1593,7 +1593,6 @@ Result HenServer::listReloadPlugins() {
         QueuedPlugin& entry = reload_plugins_[reload_plugin_count_++];
         entry = {};
         std::memcpy(entry.name.name, folders[index].name, sizeof(entry.name.name));
-        entry.multicore = folders[index].multicore;
     }
     return rc == PathNotFound ? 0 : rc;
 }
@@ -1630,18 +1629,15 @@ void HenServer::stepReloadPlugins() {
         reload_plugin_attempts_ = 0;
         return;
     }
-    // After a reload the plugins wait here for LayeredFS. At boot they are
-    // asked for at once; each start still waits (stepPluginAction) until the
-    // Loader gate is free and LayeredFS is not installing (canPause), so in
-    // practice they start as soon as LayeredFS's installation is done, which
-    // begins the moment game arming is idle. LayeredFS's own steps wait while
-    // a start has the gate. The two never run at the same time.
+    // The plugins wait here for LayeredFS, which hands them their sessions on
+    // all cores (PluginLauncher::startNewProcess). Each start also waits
+    // (stepPluginAction) until the Loader gate is free. LayeredFS's own steps
+    // wait while a start has the gate. The two never run at the same time.
     if (!boot && !layeredfs_.settled() && armGetSystemTick() < takeover_deadline_) {
         return;
     }
-    if (boot && reload_plugin_next_ < reload_plugin_count_ &&
-        reload_plugins_[reload_plugin_next_].multicore && !layeredfs_.settled() &&
-        armGetSystemTick() < boot_layeredfs_deadline_) {
+    if (boot && !game_failed && reload_plugin_next_ < reload_plugin_count_ &&
+        !layeredfs_.settled() && armGetSystemTick() < boot_layeredfs_deadline_) {
         return;
     }
     if (game_failed) {
@@ -1740,11 +1736,13 @@ void HenServer::findBootPlugins() {
             entry = {};
             std::memcpy(entry.name.name, folder.name, sizeof(entry.name.name));
             entry.name.name[sizeof(entry.name.name) - 1] = '\0';
-            entry.multicore = folder.multicore;
             break;
         }
         case ounce::PluginFolderState_Manual:
             recordBootPlugin(folder.name, "not started: flags/manual.flag (started by hand only)", 0, 0);
+            break;
+        case ounce::PluginFolderState_Attach:
+            recordBootPlugin(folder.name, "added to games: attach in toolbox.json", 0, 0);
             break;
         case ounce::PluginFolderState_NoExecutable:
             recordBootPlugin(folder.name, "not started: no <name>.nso in its folder", 0, 0);
@@ -1809,8 +1807,6 @@ void HenServer::recordBootPluginOutcome(const HenPluginName& name) {
         }
     } else if (status.result == KAIHEN_RESULT_PLUGIN_BUSY) {
         text = "not started: a game or program was still being loaded";
-    } else if (status.result == KAIHEN_RESULT_MULTICORE_UNAVAILABLE) {
-        text = "not started: multi-core plugins require LayeredFS on a supported FS build";
     }
     recordBootPlugin(name.name, text, status.process_id ? 0 : status.stage,
                      status.process_id ? 0 : status.result);

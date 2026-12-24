@@ -7,9 +7,7 @@
 #                                acquisition
 #     kaihen/bin/hen/main        kaiHEN
 #     kaihen/bin/game/main       nx-hbloader
-#     kaihen/bin/attach/subsdk   the attach module that LayeredFS adds to games, with
-#                                the frame counter (subsdk_fps: the same file, to go
-#                                back to after another module was copied over it)
+#     kaihen/bin/attach/subsdk   the attach module that LayeredFS adds to games
 #     kaihen/bootstrap.bin       the native bootstrap, for loaders that read it
 #                                from the card (Civ-Autoloader)
 #     kaihen/lib/                the shared libraries of dynamically linked
@@ -139,7 +137,6 @@ stage: kaihen $(HBLOADER)/build/clean/main \
 	cp $(HBMENU)/build/nro/nro/hbmenu.nro $(STAGE)/sdcard/hbmenu.nro
 	cp hen/build/main $(STAGE)/sdcard/kaihen/bin/hen/main
 	cp attach/build/subsdk $(STAGE)/sdcard/kaihen/bin/attach/subsdk
-	cp attach/build/subsdk $(STAGE)/sdcard/kaihen/bin/attach/subsdk_fps
 	cp $(HBLOADER)/build/clean/main $(STAGE)/sdcard/kaihen/bin/game/main
 	cp $(SHARED_LIBRARIES) $(STAGE)/sdcard/kaihen/lib/
 	sh release/system-manifest.sh "$(VERSION)" $(STAGE)/sdcard $(SYSTEM_COMPONENTS)

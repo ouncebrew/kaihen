@@ -7,16 +7,16 @@ index 5977a16..d78adfc 100644
  bool g_sm_open = false;
  
 +//-----------------------------------------------------------------------------
-+// Frame rate (kaiHEN: the same block as the attach module's, for homebrew)
++// Frame rate (kaiHEN: for homebrew)
 +//-----------------------------------------------------------------------------
 +
-+// The frame rate of the program that runs in this process, as kaiHEN's attach
-+// module keeps a HOME Menu game's. The loader only holds it: it gives its
++// The frame rate of the program that runs in this process, kept as a plugin in
++// a game (Light Salt) keeps the game's. The loader only holds it: it gives its
 +// address to each program as the homebrew ABI entry 'OFPS' (config.h), and a
 +// library that counts its pictures (kaiHEN's libounce counter; a game loader
 +// such as N Launcher's, through it) writes there. Status Monitor reads it
-+// through ro:dmnt. The layout is the attach module's KaihenFps, version 2
-+// (attach/source/fps.h). Reset for each program.
++// through ro:dmnt. The layout is KaihenFps, version 2, the same as for games.
++// Reset for each program.
 +constexpr u64 FpsMagic = UINT64_C(0x3130305350464B48); // "HKFPS001"
 +constexpr u32 FpsVersion = 2;
 +

@@ -96,7 +96,7 @@ starts the plugin. `toolbox.json` is optional:
 {
     "requires_reboot": false,
     "load_priority": 50,
-    "multicore": false
+    "attach": false
 }
 ```
 
@@ -105,22 +105,28 @@ starts the plugin. `toolbox.json` is optional:
   start in name order, ignoring case.
 - `requires_reboot`: marks a static module for tools that manage
   sysmodules. kaiHEN does not use it.
-- `multicore`: when `true`, HEN launches the plugin as the System Pool
-  `bsdsocket` program (`0400000000000012`) instead of HEN's single-core
-  program, giving it access to all 8 CPU cores (`0..7`), `svcCreateSharedMemory`
-  (`0x50`), and `svcMapTransferMemory` (`0x51`) while keeping the same SM proxy,
-  FS root, `PluginService`, and exit lifecycle. Because `0400000000000012`
-  cannot register `mig:usr`, HEN delivers the handoff session through a
-  one-slot broker hooked into FS by LayeredFS; if LayeredFS is disabled or the
-  FS image has no broker hook, the start fails with
-  `KAIHEN_RESULT_MULTICORE_UNAVAILABLE` rather than falling back to single-core.
-  Multi-core plugins start on an 8 KiB main thread stack, so plugins with
-  larger stack usage should call `pluginRunWithStack()` from `main()` (which is
-  a direct call when the stack is already large enough).
+- `attach`: when `true`, the plugin is a module for games and not a program:
+  LayeredFS adds its `.nso` to games as they start, and HEN never starts it
+  (`../attach/README.md`). The other keys have no effect then.
 
 Missing keys, and keys with the wrong type, keep the defaults shown above. A
 file that is not a single JSON object, or is larger than 1 KiB, uses all
 defaults. (An `auto_start` key, read by earlier builds, is ignored.)
+
+Every plugin may use all 8 CPU cores (`0..7`). There is no setting for it: a
+plugin decides by the cores that it gives its threads, and one that names none
+stays on the default core. HEN starts it as the System Pool `bsdsocket` program
+(`0400000000000012`), which also allows `svcCreateSharedMemory` (`0x50`) and
+`svcMapTransferMemory` (`0x51`). Two things to know:
+
+- The main thread's stack is 8 KiB. A plugin that needs more calls
+  `pluginRunWithStack()` first thing in `main()`.
+- That program cannot register `mig:usr`, so HEN hands the plugin its sessions
+  through a broker that LayeredFS adds to FS, which needs this libkaihen. A
+  plugin built with an older one exits without taking them, and HEN then starts
+  it again as before, on one core. The same goes for every plugin when
+  LayeredFS is off or does not know the FS build. `svcGetInfo` with
+  `InfoType_CoreMask` tells a plugin which cores it has.
 
 `flags/manual.flag` (an empty file; its contents are not read) keeps a plugin
 from starting at boot and on a HEN reload; it can still be started with
@@ -128,6 +134,8 @@ from starting at boot and on a HEN reload; it can still be started with
 updating a plugin, which may replace `toolbox.json`, keeps it. Tools that
 switch "start at boot" on and off (sysmodule managers) create or delete this
 file and leave `toolbox.json` alone.
+
+For a plugin with `attach`, `flags/manual.flag` keeps it out of games.
 
 Plugins with `flags/manual.flag`, folders without a matching
 `.nso`, and `.nso` files that are truncated or not NSOs are listed as not

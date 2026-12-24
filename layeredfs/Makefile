@@ -162,6 +162,7 @@ build/codefs-identity-test: codefs_identity.cpp codefs_identity.hpp \
 	$(CXX) $(CXXFLAGS) codefs_identity.cpp codefs_identity_test.cpp -o $@
 
 build/codefs-mount-test: codefs_mount.cpp codefs_mount.hpp \
+                         ../common/plugin_toolbox.hpp \
                          codefs_mount_test.cpp codefs_identity.cpp \
                          codefs_package.cpp codefs_package.hpp \
                          codefs_scan.cpp codefs_view.cpp sd_tree_scan.cpp \
@@ -207,11 +208,10 @@ build/signed-policy.a64.o: signed_policy.cpp signed_policy.hpp \
 	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
 
 build/codefs-mount.a64.o: codefs_mount.cpp codefs_mount.hpp \
+                          ../common/plugin_toolbox.hpp \
                           codefs_identity.hpp codefs_scan.hpp \
                           signed_policy.hpp | build
-	$(A64_PREFIX)g++ $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
-	    -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
-	    -fno-exceptions -fno-rtti -fPIE -c $< -o $@
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
 
 build/codefs-bindings.a64.o: codefs_bindings.cpp codefs_bindings.hpp \
                              codefs_mount.hpp | build
