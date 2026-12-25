@@ -17,8 +17,8 @@ constexpr size_t MaxLaunchTargetFolders =
     LayeredFs::CodeFsLaunchTargetFolderCapacity;
 constexpr size_t MaxDroppedLaunchTargets = 16;
 constexpr size_t LaunchTargetRootCapacity = 246;
-constexpr size_t LaunchTargetsMaxSize = 0x4000;
-constexpr size_t LaunchTargetsLogCapacity = 8192;
+constexpr size_t LaunchTargetsMaxSize = MaxLaunchTargets * 1024;
+constexpr size_t LaunchTargetsLogCapacity = MaxLaunchTargets * 1024;
 
 struct LaunchTarget {
     char name[33];

@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "../source/launch_targets.hpp"
 
@@ -53,10 +54,67 @@ void testInvalidAndMissingFields() {
 #undef TARGET
     assert(!targets.count);
     assert(problems.dropped_total == 8);
+    assert(problems.dropped_count == 8);
     for (size_t index = 0; index < 7; index++)
         assert(problems.dropped[index].issue ==
                LaunchTargetIssue::InvalidValue);
     assert(problems.dropped[7].issue == LaunchTargetIssue::MissingKey);
+}
+
+void testMaxSizedTargets() {
+    const char* keys[] = {"L", "DLEFT", "DDOWN", "MINUS"};
+    std::string text;
+    for (size_t index = 0; index < MaxLaunchTargets; index++) {
+        text += "[target." + std::string(31, 'n') +
+                static_cast<char>('0' + index) + "]\r\n";
+        text += "folder_id = 0400486024da0000, 0400486024db0000, "
+                "0400486024dc0000, 0400486024dd0000\r\n";
+        text += std::string("key = ") + keys[index] + "\r\n";
+        text += "root_path = sdmc:/" +
+                std::string(LaunchTargetRootCapacity - 2, 'x') + "\r\n";
+    }
+    assert(text.size() <= LaunchTargetsMaxSize);
+    parse(text.c_str());
+    assert(targets.count == MaxLaunchTargets);
+    assert(!problems.dropped_total);
+
+    for (size_t index = 0; index < MaxDroppedLaunchTargets; index++) {
+        text += "[target." + std::string(30, 'd') +
+                std::to_string(index) + "]\n";
+        text += "folder_id = 0400486024da0000\nkey = DRIGHT\n"
+                "root_path = /switch/mod\n";
+    }
+    assert(text.size() <= LaunchTargetsMaxSize);
+    parseLaunchTargets(text.c_str(), text.size(), KaihenButton_Right,
+                       &targets, &problems);
+    assert(targets.count == MaxLaunchTargets);
+    assert(problems.dropped_count == MaxDroppedLaunchTargets);
+    char log[LaunchTargetsLogCapacity];
+    assert(serializeLaunchTargetLog(targets, problems, log, sizeof(log), false));
+    const std::string last = "dropped " + std::string(30, 'd') +
+        std::to_string(MaxDroppedLaunchTargets - 1) + ":";
+    assert(std::strstr(log, last.c_str()));
+}
+
+void testDroppedLimit() {
+    std::string text;
+    for (size_t index = 0; index < MaxDroppedLaunchTargets + 2; index++)
+        text += "[target.bad" + std::to_string(index) + "]\n";
+    parse(text.c_str());
+    assert(!targets.count);
+    assert(problems.dropped_count == MaxDroppedLaunchTargets);
+    assert(problems.dropped_total == MaxDroppedLaunchTargets + 2);
+    char log[LaunchTargetsLogCapacity];
+    assert(serializeLaunchTargetLog(targets, problems, log, sizeof(log)));
+    const std::string summary = "0 targets loaded, " +
+        std::to_string(MaxDroppedLaunchTargets + 2) + " dropped\n";
+    const std::string last = "dropped bad" +
+        std::to_string(MaxDroppedLaunchTargets - 1) + ":";
+    const std::string omitted = "dropped bad" +
+        std::to_string(MaxDroppedLaunchTargets) + ":";
+    assert(std::strstr(log, summary.c_str()));
+    assert(std::strstr(log, last.c_str()));
+    assert(!std::strstr(log, omitted.c_str()));
 }
 
 void testRootDevice() {
@@ -146,6 +204,8 @@ void testMatching() {
 int main() {
     testTitleLists();
     testInvalidAndMissingFields();
+    testMaxSizedTargets();
+    testDroppedLimit();
     testRootDevice();
     testExpandedRootLimit();
     testConflictLimitAndLog();
