@@ -25,6 +25,15 @@ constexpr size_t CodeFsDirectoryCapacity = 8;
 constexpr size_t CodeFsFileCapacity = 16;
 /// The most games whose own setting overrides [modules] attach.
 constexpr size_t CodeFsModuleOverrideCapacity = 64;
+constexpr size_t CodeFsLaunchTargetFolderCapacity = 4;
+
+/// The titles that load root instead of their own folder. Unused IDs are
+/// zero, and a zero first ID means there is no target.
+struct CodeFsLaunchTarget {
+    uint64_t folder_ids[CodeFsLaunchTargetFolderCapacity];
+    char root[CodeFsLaunchTargetRootCapacity];
+};
+static_assert(sizeof(CodeFsLaunchTarget) == 280);
 
 /// A game whose own section of kaiHEN's configuration sets attach.
 struct CodeFsModuleOverride {
@@ -118,6 +127,8 @@ struct CodeFsBindingTable {
     // process exists. That game's code mounts serve nx-hbloader as its rtld
     // (prepareCodeFsHomebrewMount).
     uint64_t homebrew_program_id;
+    // HEN writes folder_ids[0] after the rest of the entry.
+    CodeFsLaunchTarget launch_target;
     // HEN writes these before it turns forwarding on, and does not change
     // them while the table is in use.
     CodeFsModuleSettings modules;
@@ -163,6 +174,14 @@ bool retireCodeFsBinding(CodeFsBindingTable* table, void* filesystem);
 /// Whether a game's view gets kaiHEN's attach module: the game's override,
 /// or else the default.
 bool codeFsAttachesModule(const CodeFsBindingTable* table, uint64_t program_id);
+/// The target's root as written, or null when it does not list the program.
+const char* findCodeFsLaunchTarget(const CodeFsLaunchTarget* target,
+                                   uint64_t program_id);
+
+/// Copies a launch target root, with each {folder_id} replaced by the folder
+/// ID as 16 hex digits. False when the result does not fit.
+bool expandCodeFsLaunchRoot(const char* root, uint64_t folder_id,
+                            char (&out)[CodeFsLaunchTargetRootCapacity]);
 
 /// Reject HEN's package donor even though its signed main.npdm carries a
 /// normal game ID. This is an additional guard, not proof of native origin.

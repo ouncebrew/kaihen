@@ -6,7 +6,7 @@ LIBOUNCE_NX ?= ../../../../api_reimplement/libounce-nx/nx
 include $(LIBOUNCE_NX)/switch2_cpu.mk
 # The built-in resident's code pages. HEN's heap layout (BuiltinCodeSize in
 # ../hen/source/layeredfs_heap_layout.hpp) must reserve the same size.
-BUILTIN_CODE_SIZE := 0x8000
+BUILTIN_CODE_SIZE := 0xc000
 A64_RESIDENT_FLAGS := $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
     -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
     -fno-exceptions -fno-rtti -fPIE -mbranch-protection=bti \
@@ -174,8 +174,10 @@ build/codefs-package-test: codefs_package.cpp codefs_package.hpp \
 	$(CXX) $(CXXFLAGS) codefs_package.cpp codefs_package_test.cpp -o $@
 
 build/codefs-bindings-test: codefs_bindings.cpp codefs_bindings.hpp \
-                            codefs_bindings_test.cpp | build
-	$(CXX) $(CXXFLAGS) codefs_bindings.cpp codefs_bindings_test.cpp -o $@
+                            codefs_bindings_test.cpp storage_bindings.cpp \
+                            storage_bindings.hpp | build
+	$(CXX) $(CXXFLAGS) codefs_bindings.cpp storage_bindings.cpp \
+	    codefs_bindings_test.cpp -o $@
 
 build/fs-sd-capture-test: fs_sd_capture.cpp fs_sd_capture.hpp \
                           fs_sd_capture_test.cpp | build
@@ -390,7 +392,9 @@ build/builtin-resident.elf: build/builtin-resident-header.o \
 
 build/builtin-resident.bin: build/builtin-resident.elf
 	$(A64_PREFIX)objcopy -O binary $< $@
-	@test $$(wc -c < $@ | tr -d ' ') -le $$(($(BUILTIN_CODE_SIZE)))
+	@size=$$(wc -c < $@ | tr -d ' '); limit=$$(($(BUILTIN_CODE_SIZE))); \
+	    echo "builtin resident: $$size of $$limit bytes"; \
+	    test $$size -le $$limit
 
 # The tail resident uses the tiny code model, which addresses everything
 # PC-relatively at byte granularity, so the same image runs at any 4-byte

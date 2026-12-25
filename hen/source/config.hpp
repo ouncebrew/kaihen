@@ -76,6 +76,8 @@ struct KaihenConfig {
     /// [hbloader] override_key: the button that, held at a game's launch,
     /// opens hbmenu. One HidNpadButton.
     u64 hbloader_override_button = KaihenButton_R;
+    /// True only when [hbloader] override_key has a valid value in kaihen.ini.
+    bool has_hbloader_override_key = false;
     /// [log] sd: append HEN's log to /kaihen/hen-log.txt every two seconds.
     bool log_sd = false;
 };

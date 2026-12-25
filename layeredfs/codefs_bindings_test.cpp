@@ -17,6 +17,7 @@
 #include "codefs_bindings.hpp"
 
 #include <cassert>
+#include <cstring>
 
 using namespace LayeredFs;
 
@@ -66,8 +67,50 @@ static void testModuleSettings() {
     assert(!codeFsAttachesModule(&table, 0x0400000000016000ull));
 }
 
+static void testLaunchTarget() {
+    CodeFsLaunchTarget target = {
+        {0x0400486024dec000ull, 0x0100b8e016f76000ull,
+         0x0400486024ded000ull, 0x0400486024dee000ull},
+        "/switch/custom"};
+    for (uint64_t folder_id : target.folder_ids) {
+        assert(std::strcmp(findCodeFsLaunchTarget(&target, folder_id + 0x123),
+                           "/switch/custom") == 0);
+    }
+    assert(!findCodeFsLaunchTarget(&target, 0x0400486024def000ull));
+    target.folder_ids[1] = 0;
+    assert(!findCodeFsLaunchTarget(&target, 0));
+    target.folder_ids[0] = 0;
+    assert(!findCodeFsLaunchTarget(&target, 0x0400486024ded000ull));
+}
+
+static void testLaunchRootExpansion() {
+    constexpr uint64_t FolderId = 0x0100b8e016f76000ull;
+    char out[CodeFsLaunchTargetRootCapacity];
+    assert(expandCodeFsLaunchRoot("/switch/{other}/{folder_id", FolderId, out));
+    assert(std::strcmp(out, "/switch/{other}/{folder_id") == 0);
+    assert(expandCodeFsLaunchRoot("/a/{folder_id}", FolderId, out));
+    assert(std::strcmp(out, "/a/0100b8e016f76000") == 0);
+    assert(expandCodeFsLaunchRoot("/{folder_id}/b-{folder_id}", FolderId,
+                                  out));
+    assert(std::strcmp(out,
+                       "/0100b8e016f76000/b-0100b8e016f76000") == 0);
+
+    char root[CodeFsLaunchTargetRootCapacity] = {};
+    std::memset(root, 'x', 229);
+    std::strcpy(root + 229, "{folder_id}");
+    assert(expandCodeFsLaunchRoot(root, FolderId, out));
+    assert(std::strlen(out) == 245);
+    std::strcpy(root + 229, "x{folder_id}");
+    assert(!expandCodeFsLaunchRoot(root, FolderId, out));
+    std::memset(root, 'x', sizeof(root));
+    assert(!expandCodeFsLaunchRoot(root, FolderId, out));
+}
+
 int main() {
     testModuleSettings();
+    testLaunchTarget();
+    testLaunchRootExpansion();
+
     table.excluded_donor_object = 0x100000;
     assert(isCodeFsPackageDonor(&table,
                                 reinterpret_cast<void*>(0x100008)));

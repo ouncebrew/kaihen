@@ -38,8 +38,10 @@ struct HenLayeredFsCarry {
     u64 region_size;
     /// The SD filesystem object in FS that LayeredFS pinned, or zero.
     u64 sd_interface;
+    /// The binding table layout that the removed resident used.
+    u64 codefs_table_size;
 };
-static_assert(sizeof(HenLayeredFsCarry) == 32);
+static_assert(sizeof(HenLayeredFsCarry) == 40);
 
 /// The first message: the new HEN then waits for the old one to exit.
 struct HenReloadBegin {
@@ -55,4 +57,4 @@ struct HenReloadFinish {
     u32 reload_count; ///< Reloads since the console started, this one included.
     Result result;    ///< The old HEN's first failure after the handover.
 };
-static_assert(sizeof(HenReloadFinish) == 40);
+static_assert(sizeof(HenReloadFinish) == 48);

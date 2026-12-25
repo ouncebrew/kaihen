@@ -841,6 +841,7 @@ Result LayeredFsInstallation::uninstall(Handle storage, s64 pointer_offset,
     carry->region_base = plan_.heap_source;
     carry->region_size = region_size_;
     carry->sd_interface = plan_.sd_interface;
+    carry->codefs_table_size = sizeof(LayeredFs::CodeFsBindingTable);
     // Views that could not be retired first: nothing reads them any more.
     for (const LayeredFsSnapshot* view = versions_; view; view = view->next)
         deleteCacheFile(view->cache_path);
