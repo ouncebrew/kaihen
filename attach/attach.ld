@@ -59,9 +59,7 @@ SECTIONS
   .note.gnu.build-id : { *(.note.gnu.build-id) } :rodata
 
   . = ALIGN(0x1000);
-  /* kaihenCpuLoad first: the start of the module's read-write region, where
-   * Status Monitor looks for it */
-  .data : { KEEP (*(.data.kaihen_cpu)) *(.data .data.*) } :data
+  .data : { *(.data .data.*) } :data
   .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) } :data
   .got : { *(.got.plt) *(.got) } :data
   .dynamic : {

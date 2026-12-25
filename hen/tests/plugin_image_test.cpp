@@ -76,6 +76,33 @@ void testStatusLimits() {
     assert(!ounce::isCompletePluginStatus(text, ounce::MaxStatusPlugins));
 }
 
+void testToolbox() {
+    ounce::PluginToolbox toolbox;
+    const char empty[] = "{}";
+    assert(ounce::parsePluginToolbox(empty, sizeof(empty) - 1, &toolbox));
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 50 && !toolbox.attach);
+
+    // Unknown keys are skipped, like the byte order mark.
+    const char enabled[] = "\xEF\xBB\xBF{\"load_priority\": 10, \"attach\": true, "
+                           "\"attached\": false, \"multicore\": false}";
+    assert(ounce::parsePluginToolbox(enabled, sizeof(enabled) - 1, &toolbox));
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 10 && toolbox.attach);
+
+    // Wrong types keep defaults.
+    const char wrong_type[] = R"({"attach": 1, "load_priority": 25})";
+    assert(ounce::parsePluginToolbox(wrong_type, sizeof(wrong_type) - 1, &toolbox));
+    assert(!toolbox.attach && toolbox.load_priority == 25);
+
+    const char wrong_string[] = R"({"attach": "true"})";
+    assert(ounce::parsePluginToolbox(wrong_string, sizeof(wrong_string) - 1, &toolbox));
+    assert(!toolbox.attach);
+
+    // Malformed JSON resets everything to defaults.
+    const char malformed[] = R"({"attach": true)";
+    assert(!ounce::parsePluginToolbox(malformed, sizeof(malformed) - 1, &toolbox));
+    assert(!toolbox.attach && toolbox.load_priority == 50);
+}
+
 } // namespace
 
 int main() {
@@ -83,5 +110,6 @@ int main() {
     testStatusFile();
     testNames();
     testStatusLimits();
+    testToolbox();
     return 0;
 }

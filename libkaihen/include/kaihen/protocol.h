@@ -38,7 +38,7 @@
 /// none of the request's ranges.
 #define KAIHEN_RESULT_CODE_MISMATCH 0x35c
 
-/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 6.
+/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 7.
 /// The file is not a complete NSO. The running plugin was not stopped.
 #define KAIHEN_RESULT_BAD_PLUGIN_FILE 0x55c
 /// The new process exited, or never asked for its services.

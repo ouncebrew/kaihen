@@ -270,8 +270,11 @@ class HenServer {
     u64 takeover_deadline_ = 0;
     /// The old HEN left nothing in FS that its RO still has to undo.
     bool takeover_clean_ = false;
-    /// The plugins to start after a reload, or null.
-    HenPluginName* reload_plugins_ = nullptr;
+    struct QueuedPlugin {
+        HenPluginName name = {};
+    };
+    /// The plugins to start after a reload or at boot, or null.
+    QueuedPlugin* reload_plugins_ = nullptr;
     /// Why /kaihen/plugins could not be read, or zero.
     Result reload_list_result_ = 0;
     u32 reload_plugin_count_ = 0;
@@ -282,6 +285,8 @@ class HenServer {
     /// is over, and reload_plugins_ then holds them (boot_plugins_listed_).
     bool boot_plugins_taken_ = false;
     bool boot_plugins_listed_ = false;
+    /// How long boot waits for LayeredFS before starting the plugins.
+    u64 boot_layeredfs_deadline_ = 0;
     /// plugin-status.txt's text, built as the plugins are started.
     char* boot_status_ = nullptr;
     size_t boot_status_size_ = 0;

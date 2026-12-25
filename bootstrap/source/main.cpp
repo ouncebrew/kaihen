@@ -44,6 +44,7 @@ enum PluginOutcome : u32 {
     PluginOutcome_PackageFailed,   ///< Not started: its package could not be written.
     PluginOutcome_StartFailed,     ///< Starting it failed, and startup stopped.
     PluginOutcome_Manual,          ///< Not started: its folder has flags/manual.flag.
+    PluginOutcome_Attach,          ///< Not a program: its toolbox.json has attach.
     PluginOutcome_NoExecutable,    ///< Not started: its folder has no <name>.nso.
     PluginOutcome_MoveFailed,      ///< Not started: <name>.nso could not be moved into its folder.
     PluginOutcome_BadExecutable,   ///< Not started: <name>.nso is incomplete or not an NSO.
@@ -651,6 +652,7 @@ static const char* _launchPluginOutcomeText(PluginOutcome outcome) {
     case PluginOutcome_PackageFailed:   return "not started: its package could not be written";
     case PluginOutcome_StartFailed:     return "failed to start; the plugins after it were not started";
     case PluginOutcome_Manual:          return "not started: flags/manual.flag (started by hand only)";
+    case PluginOutcome_Attach:          return "added to games: attach in toolbox.json";
     case PluginOutcome_NoExecutable:    return "not started: no <name>.nso in its folder";
     case PluginOutcome_MoveFailed:      return "not started: its .nso could not be moved into its folder";
     case PluginOutcome_BadExecutable:   return "not started: <name>.nso is incomplete or not an NSO";
@@ -698,6 +700,7 @@ static void _launchMoveFailed(void* context, const char* name, Result rc) {
 static PluginOutcome _launchSkippedOutcome(ounce::PluginFolderState state) {
     switch (state) {
     case ounce::PluginFolderState_Manual:        return PluginOutcome_Manual;
+    case ounce::PluginFolderState_Attach:       return PluginOutcome_Attach;
     case ounce::PluginFolderState_NoExecutable: return PluginOutcome_NoExecutable;
     case ounce::PluginFolderState_BadExecutable: return PluginOutcome_BadExecutable;
     default:                                    return PluginOutcome_NameTooLong;
@@ -790,7 +793,8 @@ static void _launchRun(LaunchState* args, ounce::CompilerTlsScope& tls) {
     if (R_FAILED(args->result) && hen_starts_plugins) {
         // RO or game arming did not start, so HEN, which starts the plugins
         // from game arming, never will: they start here, as before, so that a
-        // failed step never leaves the console without its plugins.
+        // failed step never leaves the console without its plugins. They get
+        // one core then: all cores need LayeredFS.
         const Result startup_result = args->result;
         const BootstrapOperation startup_stage = args->stage;
         args->result = 0;

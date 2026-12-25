@@ -84,9 +84,10 @@ bool hiddenNatively(const CodeFsMountWorkspace& workspace, const char* path,
     return !entry && name && existedNatively(workspace, name);
 }
 
-/// The SD path of kaiHEN's attach module, into the slot's open path.
-bool makeModuleFilePath(CodeFsBinding* slot) {
-    const char* const path = slot->workspace.module_path;
+/// The SD path of kaiHEN's attach module or a plugin's, into the slot's open
+/// path.
+bool makeModuleFilePath(CodeFsBinding* slot, uint32_t module) {
+    const char* const path = slot->workspace.module_paths[module];
     size_t length = 0;
     for (; path[length]; length++) slot->open_path[length] = path[length];
     slot->open_path[length] = '\0';
@@ -222,7 +223,7 @@ extern "C" uint32_t layeredfsOpenCodeFsFile(
                                     __ATOMIC_RELAXED)) {
         // A renumbered module keeps its own name on the SD card.
         const bool path_ready = entry->source == CodeFsSource::Module
-            ? makeModuleFilePath(slot)
+            ? makeModuleFilePath(slot, entry->source_index)
             : makeLooseFilePath(slot, lease.workspace->loose_specs[entry->source_index].name);
         if (path_ready) {
             void* replacement = nullptr;

@@ -122,14 +122,20 @@ PluginFolder inspectFolder(FsFileSystem* sd, const char* name) {
         folder.state = PluginFolderState_BadExecutable;
         return folder;
     }
-    const PluginToolbox toolbox = readToolbox(sd, name);
+    const PluginToolbox toolbox = readPluginToolbox(sd, name);
     folder.load_priority = toolbox.load_priority;
     folder.state = hasManualFlag(sd, name) ? PluginFolderState_Manual
+                 : toolbox.attach          ? PluginFolderState_Attach
                                            : PluginFolderState_Start;
     return folder;
 }
 
 } // namespace
+
+/// Reads /kaihen/plugins/<name>/toolbox.json, or returns the defaults.
+PluginToolbox readPluginToolbox(FsFileSystem* sd, const char* name) {
+    return readToolbox(sd, name);
+}
 
 Result openPluginSdCard(Handle fs_root, FsFileSystem* out) {
     Service root = {};
