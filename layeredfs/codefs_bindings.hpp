@@ -33,10 +33,13 @@ struct CodeFsModuleOverride {
     uint32_t reserved;
 };
 
-/// [modules] attach of kaiHEN's configuration: whether a Switch 2 game's
-/// view gets kaiHEN's attach module, and the games that override it.
+/// [modules] of kaiHEN's configuration.
 struct CodeFsModuleSettings {
+    /// Whether a Switch 2 game's view gets kaiHEN's attach module, unless the
+    /// game overrides it.
     uint32_t attach;
+    /// Whether creport's view gets kaiHEN's creport.
+    uint32_t creport;
     uint32_t override_count;
     CodeFsModuleOverride overrides[CodeFsModuleOverrideCapacity];
 };
