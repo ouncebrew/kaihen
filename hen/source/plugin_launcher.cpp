@@ -394,7 +394,8 @@ void PluginLauncher::launchMain(void* argument) {
     NcmProgramLocation location = {};
     location.program_id = call->program_id;
     location.storageID = NcmStorageId_BuiltInSystem;
-    call->result = pmshellLaunchProgram(PmLaunchFlag_StartSuspended, &location, &call->process);
+    call->result = pmshellLaunchProgram(PmLaunchFlag_StartSuspended | PmLaunchFlag_SignalOnCrash,
+                                        &location, &call->process);
     call->finished.store(true, std::memory_order_release);
 }
 
