@@ -668,7 +668,7 @@ Result PluginLauncher::adoptPlugin(HandoffCall& call) {
     Handle plugin_sm = INVALID_HANDLE;
     Handle plugin_root = INVALID_HANDLE;
     Result rc = self.sm_proxy_.openSession(&plugin_sm);
-    if (R_SUCCEEDED(rc)) rc = cmifCloneCurrentObject(self.fs_root_, &plugin_root);
+    if (R_SUCCEEDED(rc)) rc = self.fs_root_proxy_.openSession(&plugin_root);
     if (R_SUCCEEDED(rc)) {
         Service plugin = {};
         serviceCreate(&plugin, call.session);

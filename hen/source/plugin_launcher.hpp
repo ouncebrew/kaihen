@@ -20,6 +20,7 @@
 #include <switch.h>
 #include <kaihen/protocol.h>
 #include "game_arm.hpp"
+#include "fs_root_proxy.hpp"
 #include "sm_proxy.hpp"
 #include "../../common/policy_package.hpp"
 
@@ -77,7 +78,8 @@ class PluginLauncher {
         return action != HenPluginAction_Stop && action != HenPluginAction_ForceStop;
     }
 
-    PluginLauncher(GameArm& game, SmProxy& sm_proxy) : game_(game), sm_proxy_(sm_proxy) {}
+    PluginLauncher(GameArm& game, SmProxy& sm_proxy, FsRootProxy& fs_root_proxy)
+        : game_(game), sm_proxy_(sm_proxy), fs_root_proxy_(fs_root_proxy) {}
     ~PluginLauncher();
     PluginLauncher(const PluginLauncher&) = delete;
     PluginLauncher& operator=(const PluginLauncher&) = delete;
@@ -170,6 +172,7 @@ class PluginLauncher {
 
     GameArm& game_;
     SmProxy& sm_proxy_;
+    FsRootProxy& fs_root_proxy_;
     Mutex pm_lock_ = {};
     u32 pm_users_ = 0;
     Handle fs_root_ = INVALID_HANDLE;

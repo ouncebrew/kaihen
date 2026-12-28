@@ -16,6 +16,8 @@ $cxx $flags -I"$nx/include" -I../libkaihen/include tests/mount_request_test.cpp 
 build/tests/mount_request
 $cxx $flags -I"$nx/include" -I../libkaihen/include tests/sm_request_test.cpp -o build/tests/sm_request
 build/tests/sm_request
+$cxx $flags -I"$nx/include" -I../libkaihen/include tests/fs_root_request_test.cpp -o build/tests/fs_root_request
+build/tests/fs_root_request
 $cxx $flags -I"$nx/include" source/config.cpp tests/config_test.cpp -o build/tests/config
 build/tests/config
 $cxx $flags -I"$nx/include" tests/plugin_image_test.cpp -o build/tests/plugin_image
