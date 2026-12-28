@@ -64,7 +64,7 @@ bool roIsRangeInRegion(const MemoryInfo& info, u64 address, u64 size) {
 void roPublishCode(const void* address, u64 size) {
     const u64 start = reinterpret_cast<u64>(address) & ~(WordSize - 1);
     const u64 end = (reinterpret_cast<u64>(address) + size + WordSize - 1) & ~(WordSize - 1);
-#if defined(__aarch64__)
+#if defined(__aarch64__) && !defined(LIBNX_HOST_TEST_TLS)
     for (u64 word = start; word < end; word += WordSize)
         asm volatile("dc cvau, %0" :: "r"(word) : "memory");
     asm volatile("dsb ish" ::: "memory");

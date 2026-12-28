@@ -22,6 +22,11 @@
 #include <switch/types.h>
 #include "session.h"
 
+/// Whether @p message is a GetApplicationProcess request (the only ro:dmnt
+/// command that reads RO's ldr:ro client table and returns a borrowed process
+/// handle). Does not modify @p message.
+bool roIsGetApplicationProcessRequest(void* message);
+
 /**
  * @brief Answers a KaihenRoMemoryCommand request on an ro:dmnt session and
  *        closes the handles that it copied.

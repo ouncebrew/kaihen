@@ -114,7 +114,17 @@ Result roSessionClose(RoSession* s);
 
 /// The process handle of a client context or attached session for
 /// @p process_id, or INVALID_HANDLE. The session keeps the handle.
+/// Cross-thread callers (ro:dmnt) must hold roLockClients() across lookup
+/// and the reply that copies the borrowed handle.
 Handle roFindClientProcess(const RoSession* sessions, u32 num_sessions, u64 process_id);
+
+/// Serializes cross-thread access to RoSession::process_id / process_handle /
+/// attached between ldr:ro (bindProcess / roSessionClose) and ro:dmnt
+/// (GetApplicationProcess). Leaf lock: must NEVER be held across blocking IPC
+/// (such as roControlCreateHomebrewSession or roControlAdopt) or nested with
+/// any other RO lock.
+void roLockClients();
+void roUnlockClients();
 
 /// Answers one request on ldr:ro session @p index of @p sessions.
 /// A returned handle was copied in the reply and must be closed after sending it.

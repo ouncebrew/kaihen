@@ -213,6 +213,16 @@ void armICacheInvalidate(void* address, size_t size) {
 void roRecordImageRejection(const void*, u64, u64) {
 }
 
+static u32 g_virtmem_lock_depth;
+extern "C" void virtmemLock(void) {
+    assert(g_virtmem_lock_depth == 0);
+    g_virtmem_lock_depth++;
+}
+extern "C" void virtmemUnlock(void) {
+    assert(g_virtmem_lock_depth == 1);
+    g_virtmem_lock_depth--;
+}
+
 int main() {
     std::memset(g_local_image, 0, sizeof(g_local_image));
     write32(0x10, 0x304f524e);

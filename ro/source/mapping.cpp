@@ -32,6 +32,7 @@
 #include <switch/result.h>
 extern "C" {
 #include <switch/kernel/svc.h>
+#include <switch/kernel/virtmem.h>
 #include <switch/arm/cache.h>
 }
 
@@ -444,12 +445,18 @@ bool isLoadedElsewhere(const u8 module_id[32], const RoLoadedImage* record,
 Result inspectMappedImage(Handle process, u64 destination, const RoImageRequest& request,
                           RoLoadedImage* record, const RoLoadedImage* existing, u32 existing_count,
                           RoImageLayout* out_layout) {
+    // Serialize RO's own VA search + map with roMapProcessRange / mapJitAlias
+    // across the ldr:ro and ro:dmnt server threads.
+    virtmemLock();
     const u64 local = findFreeAddress(CUR_PROCESS_HANDLE, request.size, 0, PageSize, 0, 0);
-    if (!local)
+    if (!local) {
+        virtmemUnlock();
         return RoResult_InvalidAddress;
+    }
 
     void* view = reinterpret_cast<void*>(local);
     Result rc = svcMapProcessMemory(view, process, destination, request.size);
+    virtmemUnlock();
     if (R_FAILED(rc))
         return rc;
     record->alias = local;
