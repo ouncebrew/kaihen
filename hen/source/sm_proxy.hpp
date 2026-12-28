@@ -21,8 +21,8 @@
 #include "sm_request.hpp"
 
 /// HEN's SM proxy. HEN keeps FS's initialized SM session (the master) to
-/// itself and gives each homebrew program a session of its own on this
-/// proxy instead of a copy of the master. Every program shared the master
+/// itself and gives each homebrew program and plugin a session of its own on
+/// this proxy instead of a copy of the master. Every program shared the master
 /// before, so one malformed request, after which SM closes the session, took
 /// SM away from all homebrew until HEN restarted.
 ///
@@ -37,26 +37,32 @@
 /// the master would be FS's, and would outlive the program that made it.
 /// HEN, RO and the plugin runtime register with SM sessions of their own.
 ///
-/// Each proxy session has a thread of its own, so that a lookup that waits
-/// in SM does not stop HEN's main loop. It does not keep the other
-/// sessions' lookups going: all of them go through the one master session,
-/// and SM answers the requests on a session in turn. A lookup of a service
-/// that is never registered therefore stalls every program's lookups, as it
-/// did when programs shared the master itself. The waiting thread cannot
-/// notice that its program has exited until SM answers.
+/// All proxy sessions are multiplexed onto a single worker thread (up to
+/// MaxSessions = 63 sessions plus one wake event = 64 kernel wait handles).
+/// Because every forwarded GetServiceHandle serializes through the single
+/// master session anyway, multiplexing eliminates per-client thread and stack
+/// overhead without changing lookup concurrency, and ensures HEN's main loop
+/// stays responsive while a lookup waits in SM.
 class SmProxy {
   public:
+    /// 63 client sessions + 1 wake event = 64 (Horizon svcReplyAndReceive cap).
+    static constexpr u32 MaxSessions = 63;
+
     SmProxy() = default;
+    ~SmProxy();
     SmProxy(const SmProxy&) = delete;
     SmProxy& operator=(const SmProxy&) = delete;
 
     /// Sets the master session. HEN keeps ownership of it.
     void setMaster(Handle master);
 
-    /// Creates a proxy session and the thread that serves it. *out_client is
-    /// the client end, which the caller gives to the program (and closes).
-    /// There is no fixed number of sessions: it fails only when HEN cannot
-    /// allocate the session or create its thread.
+    /// Stops the proxy worker thread and closes all proxy sessions. Safe to
+    /// call before closing the underlying master SM handle.
+    void stop();
+
+    /// Creates a proxy session on the multiplexed worker thread (starting the
+    /// thread on the first call). *out_client is the client end, which the
+    /// caller gives to the program (and closes).
     Result openSession(Handle* out_client);
 
     /// Opens one named service for HEN's own setup through the retained FS
@@ -67,29 +73,21 @@ class SmProxy {
     static constexpr size_t ThreadStackSize = 0x4000;
     static constexpr int ThreadPriority = 0x2C;
 
-    /// One proxy session. It lives until its program closes the client end:
-    /// the thread then ends, and the next openSession joins it and frees
-    /// the session (a thread cannot free its own stack).
-    struct Session {
-        SmProxy* proxy = nullptr;
-        Session* next = nullptr;
-        Thread thread = {};
-        Handle server = INVALID_HANDLE;
-        std::atomic<bool> running{false};
-    };
-
-    static void sessionMain(void* argument);
-    void serve(Session& session);
-    /// Answers the request in the thread's message buffer. Returns false
-    /// when the session is to be closed.
-    bool respond();
+    static void workerMain(void* argument);
+    void runWorker();
+    Result ensureWorkerStartedLocked();
+    void serveRequest(u32 slot, Handle session);
+    void closeSlot(u32 slot);
     /// Asks SM for the service on the master session. The session SM returns
     /// is in *out_handle.
     Result lookUpService(const SmServiceName& name, Handle* out_handle);
-    void reapFinishedSessions();
 
-    Handle master_ = INVALID_HANDLE;
     Mutex lock_ = {};
-    /// The sessions whose thread has not been joined yet. Under lock_.
-    Session* sessions_ = nullptr;
+    Handle master_ = INVALID_HANDLE;
+    Handle sessions_[MaxSessions] = {};
+    Handle wake_write_ = INVALID_HANDLE;
+    Handle wake_read_ = INVALID_HANDLE;
+    Thread worker_ = {};
+    bool worker_started_ = false;
+    std::atomic<bool> stop_{false};
 };

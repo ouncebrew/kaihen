@@ -133,7 +133,8 @@ GameArm::~GameArm() {
     if (input_ready_) {
         hidExit();
     }
-    ounce::closeHandle(&filesystem_root_);
+    // filesystem_root_ is borrowed from HenServer; never close it here.
+    filesystem_root_ = INVALID_HANDLE;
     ounce::closeHandle(&loader_root_);
     ounce::closeHandle(&monitor_);
     ounce::closeHandle(&reader_session_);

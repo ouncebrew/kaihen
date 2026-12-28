@@ -130,11 +130,36 @@ struct PluginLauncher::HandoffCall {
     Thread thread = {};
 };
 
+/// RAII lease on pm:shell so HEN does not hold a pm:shell system session slot
+/// permanently between plugin actions or reloads.
+struct PluginLauncher::ProcessManagerScope {
+    PluginLauncher& launcher;
+    bool active = false;
+
+    explicit ProcessManagerScope(PluginLauncher& owner) : launcher(owner) {}
+    Result open() {
+        const Result rc = launcher.openProcessManager();
+        active = R_SUCCEEDED(rc);
+        return rc;
+    }
+    ~ProcessManagerScope() {
+        if (active) launcher.closeProcessManager();
+    }
+    ProcessManagerScope(const ProcessManagerScope&) = delete;
+    ProcessManagerScope& operator=(const ProcessManagerScope&) = delete;
+};
+
 PluginLauncher::~PluginLauncher() {
-    if (!busy_) return;
-    joinThread(&thread_);
-    ounce::closeHandle(&outcome_.request.old_control);
-    ounce::closeHandle(&outcome_.new_control);
+    if (busy_) {
+        joinThread(&thread_);
+        ounce::closeHandle(&outcome_.request.old_control);
+        ounce::closeHandle(&outcome_.new_control);
+    }
+    mutexLock(&pm_lock_);
+    if (serviceIsActive(pmshellGetServiceSession()))
+        serviceClose(pmshellGetServiceSession());
+    pm_users_ = 0;
+    mutexUnlock(&pm_lock_);
 }
 
 Result PluginLauncher::begin(const Request& request) {
@@ -170,7 +195,8 @@ void PluginLauncher::threadMain(void* argument) {
 /// so that a bad file leaves the old plugin running.
 Result PluginLauncher::run() {
     const bool starts = startsPlugin(outcome_.request.action);
-    R_TRY(openProcessManager());
+    ProcessManagerScope pm(*this);
+    R_TRY(pm.open());
     if (starts) R_TRY(preparePackage());
     if (outcome_.request.old_process) R_TRY(stopOldProcess());
     if (starts) R_TRY(startNewProcess());
@@ -180,15 +206,56 @@ Result PluginLauncher::run() {
 
 Result PluginLauncher::openProcessManager() {
     mark(HenPluginStage_OpenProcessManager);
-    if (!program_id_) {
-        R_TRY(svcGetInfo(&program_id_, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0));
+    bool need_pid = false;
+    {
+        mutexLock(&pm_lock_);
+        need_pid = !program_id_;
+        if (!need_pid && serviceIsActive(pmshellGetServiceSession())) {
+            pm_users_++;
+            mutexUnlock(&pm_lock_);
+            return 0;
+        }
+        mutexUnlock(&pm_lock_);
     }
-    // HEN keeps this session for later actions.
-    if (serviceIsActive(pmshellGetServiceSession())) return 0;
+
+    u64 pid = 0;
+    if (need_pid) {
+        R_TRY(svcGetInfo(&pid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0));
+        mutexLock(&pm_lock_);
+        if (!program_id_)
+            program_id_ = pid;
+        if (serviceIsActive(pmshellGetServiceSession())) {
+            pm_users_++;
+            mutexUnlock(&pm_lock_);
+            return 0;
+        }
+        mutexUnlock(&pm_lock_);
+    }
+
     Handle shell = INVALID_HANDLE;
     R_TRY(sm_proxy_.openService("pm:shell", &shell));
-    serviceCreate(pmshellGetServiceSession(), shell);
+    Service created = {};
+    serviceCreate(&created, shell);
+
+    mutexLock(&pm_lock_);
+    if (serviceIsActive(pmshellGetServiceSession())) {
+        pm_users_++;
+        mutexUnlock(&pm_lock_);
+        serviceClose(&created);
+        return 0;
+    }
+    *pmshellGetServiceSession() = created;
+    pm_users_ = 1;
+    mutexUnlock(&pm_lock_);
     return 0;
+}
+
+void PluginLauncher::closeProcessManager() {
+    mutexLock(&pm_lock_);
+    if (pm_users_ > 0 && --pm_users_ == 0 && serviceIsActive(pmshellGetServiceSession())) {
+        serviceClose(pmshellGetServiceSession());
+    }
+    mutexUnlock(&pm_lock_);
 }
 
 //-----------------------------------------------------------------------------
@@ -740,7 +807,8 @@ Result PluginLauncher::startHen(HandOverHen hand_over, void* context, u64* out_p
                                 Handle* out_session) {
     *out_process = 0;
     *out_session = INVALID_HANDLE;
-    R_TRY(openProcessManager());
+    ProcessManagerScope pm(*this);
+    R_TRY(pm.open());
     std::snprintf(executable_path_, sizeof(executable_path_), "/kaihen/bin/hen/main");
     std::snprintf(package_path_, sizeof(package_path_), "/kaihen/bin/hen/reload.nsp");
     std::snprintf(package_name_, sizeof(package_name_), "@Sdcard:/kaihen/bin/hen/reload.nsp");
@@ -770,7 +838,8 @@ Result PluginLauncher::startHen(HandOverHen hand_over, void* context, u64* out_p
 
 Result PluginLauncher::startRo(u64 program_id, u64* out_process) {
     *out_process = 0;
-    R_TRY(openProcessManager());
+    ProcessManagerScope pm(*this);
+    R_TRY(pm.open());
     constexpr char ExecutablePath[] = "/kaihen/bin/ro/main";
     constexpr char PackagePath[] = "/kaihen/bin/ro/reload.nsp";
     std::snprintf(package_name_, sizeof(package_name_), "@Sdcard:%s", PackagePath);
@@ -795,12 +864,15 @@ Result PluginLauncher::startRo(u64 program_id, u64* out_process) {
 }
 
 Result PluginLauncher::endProcess(u64 process) {
-    R_TRY(openProcessManager());
+    ProcessManagerScope pm(*this);
+    R_TRY(pm.open());
     return terminate(process);
 }
 
 Result PluginLauncher::stopPlugins(const RunningPlugin* plugins, u32 count, u64 own_process,
                                    u64 new_process) {
+    ProcessManagerScope pm(*this);
+    R_TRY(pm.open());
     for (u32 index = 0; index < count; index++) {
         const RunningPlugin& plugin = plugins[index];
         if (plugin.process && plugin.control != INVALID_HANDLE && !plugin.closing)

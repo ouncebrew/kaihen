@@ -223,7 +223,6 @@ class HenServer {
     /// sessions (GetServiceManager).
     Handle sm_session_ = INVALID_HANDLE;
     SmProxy sm_proxy_;
-    bool settings_ready_ = false;
     Handle sessions_[MaxSessions] = {};
     Handle homebrew_sessions_[MaxSessions] = {};
     Handle homebrew_processes_[MaxSessions] = {};
