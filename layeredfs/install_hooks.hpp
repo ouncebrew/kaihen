@@ -34,6 +34,12 @@ struct RegisterProgramHooks {
     bool entry_may_be_visible;
 };
 
+struct HandoffHook {
+    OuncehenCodePatch patches[4];
+    unsigned count;
+    bool entry_may_be_visible;
+};
+
 /// Entry offsets in the mapped resident image being installed, taken from
 /// the built-in image's generated layout.
 struct MappedEntryOffsets {
@@ -102,5 +108,16 @@ Result installRegisterProgramHook(Service* ro, Handle fs_process,
 /// the FS workers are quiescent.
 Result removeRegisterProgramEntryHook(Service* ro,
                                       RegisterProgramHooks* hooks);
+
+/// Verifies the plan's optional IFileSystemProxy::ProcessMessage signature,
+/// stages its gateway and continuation, and publishes the entry branch.
+/// Returns NotFound without patching when the plan has no handoff hook.
+Result installHandoffHook(Service* ro, Handle fs_process, const FsPlan& plan,
+                          u64 fs_text_base, u64 resident_entry,
+                          HandoffHook* hook);
+
+/// Restores the handoff entry branch while keeping staging spans until
+/// FS workers are quiescent.
+Result removeHandoffEntryHook(Service* ro, HandoffHook* hook);
 
 } // namespace LayeredFs

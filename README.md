@@ -16,8 +16,8 @@ There are also various fake kaiHEN downloads going around, so please be careful!
 - `ro/`: an `ldr:ro` service. It maps NROs into its clients' processes,
   publishes JIT code for them, and gives initialized clients a session with
   HEN.
-- `bootstrap/`: the startup program. It starts HEN and the plugins, hands
-  them the sessions they keep, and connects RO to HEN.
+- `bootstrap/`: the startup program. It starts HEN, hands it the sessions it
+  keeps, and connects RO to HEN. HEN starts the plugins once startup is over.
 - `hen/`: HEN service. It starts the homebrew loader when a
   native game is opened with R held, gives each program its own session on
   an SM proxy, and serves the homebrew interface. See `hen/README.md`.
@@ -64,6 +64,16 @@ This builds RO (`ro/build/main`), HEN (`hen/build/main`), the bootstrap
 (`bootstrap/build/bootstrap.bin`) and libkaihen (`libkaihen/build/`).
 `make LIBOUNCE=DIR` can build against another libounce.
 
+```sh
+make sdout [BASE_ZIP=path/to/kaiHEN.zip]
+```
+
+writes `sdout/`, everything a console needs laid out as the SD card's root:
+kaiHEN's own binaries and nx-hbloader built here, and nx-hbmenu, OunceShell, the
+shared libraries (`kaihen/lib/`), `kaihen/system.json` and the licenses
+(`kaihen/licenses/`) from a kaiHEN release zip, downloaded once from `BASE_URL`
+(release `BASE_VERSION`) unless `BASE_ZIP` names a local one.
+
 With Docker (or Podman), in the devkit's image.
 
 ```sh
@@ -86,8 +96,9 @@ nx-hbmenu (`sdcard/hbmenu.nro`), RO, kaiHEN and nx-hbloader
 shared libraries of dynamically linked programs from the devkit's packages
 (`sdcard/kaihen/lib/`), all built at the commits that the Dockerfile names.
 The acquisition tool also reads RO from there during startup. It reads
-`bootstrap.bin` itself, and that file does not go on the SD card. `licenses/` has the licenses of
-everything in the zip.
+`bootstrap.bin` itself; `sdcard/kaihen/bootstrap.bin` is the same file, for
+loaders that start kaiHEN from the card (Civ-Autoloader). `licenses/` has the
+licenses of everything in the zip.
 
 The host tests, `sh hen/test.sh` and `sh ro/test.sh`,
 build with the host compiler and read libounce's headers from

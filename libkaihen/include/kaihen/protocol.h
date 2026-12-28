@@ -10,10 +10,14 @@
 #include <switch/types.h>
 
 /// The version of HEN's protocol, in HenStatus::protocol_version.
-#define HEN_PROTOCOL_VERSION 14
+#define HEN_PROTOCOL_VERSION 15
 
 #define HEN_PLUGIN_NAME_SIZE 64
 #define HEN_MAX_PLUGINS 16
+/// Most folders whose modules games get at the same time, and the size of a
+/// folder's path with its terminating zero.
+#define HEN_MAX_GAME_MODULE_FOLDERS 4
+#define HEN_GAME_MODULE_FOLDER_SIZE 64
 
 /// Private request on the plugin's control session to create a client session.
 #define HEN_PLUGIN_CONTROL_CREATE_SESSION 0
@@ -38,7 +42,7 @@
 /// none of the request's ranges.
 #define KAIHEN_RESULT_CODE_MISMATCH 0x35c
 
-/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 6.
+/// Results of a plugin action: HomebrewUser (module 348), descriptions 2 to 7.
 /// The file is not a complete NSO. The running plugin was not stopped.
 #define KAIHEN_RESULT_BAD_PLUGIN_FILE 0x55c
 /// The new process exited, or never asked for its services.
@@ -55,6 +59,12 @@
 typedef struct {
     char name[HEN_PLUGIN_NAME_SIZE];
 } HenPluginName;
+
+/// A folder on the SD card for HenHomebrewCommand_AddGameModules: "/SaltySD",
+/// without a slash at its end.
+typedef struct {
+    char path[HEN_GAME_MODULE_FOLDER_SIZE];
+} HenGameModuleFolder;
 
 /// RO's private commands on the ldr:ro session. hbloader passes this session
 /// to each NRO as the "ldr:ro" service override. It is initialized for the
@@ -232,6 +242,14 @@ typedef enum {
     /// Returns a COPY of FS's process handle, for kaihen/patch.h. Returns
     /// NotInitialized until the bootstrap has given HEN the handle.
     HenHomebrewCommand_GetFilesystemProcess = 27,
+    /// Takes a HenGameModuleFolder. While the session stays open, each 64-bit
+    /// game that starts gets the folder's core.nso and the modules of its
+    /// plugins/ (attach/README.md). Closing the session, as the plugin's end
+    /// does, takes them back for the games after it. Returns
+    /// AlreadyInitialized when the session has a folder already or another one
+    /// has this folder, and OutOfMemory after HEN_MAX_GAME_MODULE_FOLDERS
+    /// folders. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.
+    HenHomebrewCommand_AddGameModules = 28,
     /// Takes HenPluginActionRequest and starts, stops or restarts a plugin.
     /// The reply only says that HEN accepted it: GetPluginActionStatus
     /// follows it. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.
@@ -262,8 +280,8 @@ typedef enum {
 } HenHomebrewCommand;
 
 typedef enum {
-    /// Starts /kaihen/plugins/<name>/<name>.nso, even if its toolbox.json sets
-    /// "auto_start": false. Fails if the plugin is already running.
+    /// Starts /kaihen/plugins/<name>/<name>.nso, even if its folder has
+    /// flags/manual.flag. Fails if the plugin is already running.
     HenPluginAction_Start = 1,
     /// Asks the plugin to close, and waits up to 5 seconds for it. It stays
     /// stopped until it is started, or the console restarts.

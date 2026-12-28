@@ -3,3 +3,7 @@
 /bootstrap/build/
 /libkaihen/build/
 /attach/build/
+/sdout/
+/build/
+/sdout.zip
+.DS_Store

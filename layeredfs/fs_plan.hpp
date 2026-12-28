@@ -39,6 +39,22 @@ struct FsContinuationHook {
     u32 gatewayTargetOffset;
 };
 
+/// An optional FS hook qualified by a 32-byte signature at its target.
+/// A plan whose image has not been mapped leaves hook.target zero and
+/// installs nothing.
+struct FsSignatureHook {
+    FsContinuationHook hook;
+    u8 signature[32];
+    /// Where the gateway's second 16 bytes (the resident's address) go when
+    /// they do not follow the first, or zero. For an image without 48 free
+    /// bytes in a row.
+    u64 gateway_tail = 0;
+
+    constexpr u64 gatewayTail() const {
+        return gateway_tail ? gateway_tail : hook.gateway + 16;
+    }
+};
+
 /// The fsp-pr RegisterProgram hook, with the bytes that identify its
 /// target. Its displaced word cannot identify the function on its own: 46
 /// functions in the exFAT image open with the same prologue, and hooking the
@@ -49,7 +65,7 @@ struct FsContinuationHook {
 /// image. HEN installs nothing unless it matches the live image, which is
 /// what lets a plan carry an address derived from the other build rather
 /// than read out of its own.
-struct FsSignatureHook {
+struct FsRegisterHook {
     FsContinuationHook hook;
     u8 signature[72];
     u32 signature_size;
@@ -130,7 +146,11 @@ struct FsPlan {
     /// access read from that title's main.npdm when its code was mounted,
     /// where there is one (register_override_capture.hpp). A plan whose image
     /// has not been mapped leaves target zero and installs nothing.
-    FsSignatureHook register_program_hook;
+    FsRegisterHook register_program_hook;
+
+    /// Optional IFileSystemProxy::ProcessMessage hook for multi-core plugin
+    /// session handoff. Leaves hook.target zero when unmapped for this build.
+    FsSignatureHook handoff_hook;
     FsTailLayout tail;
     FsProfile profile;
     FsFingerprint fingerprints[FsFingerprintCount];
