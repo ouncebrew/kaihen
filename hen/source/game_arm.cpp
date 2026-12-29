@@ -62,6 +62,23 @@ constexpr u32 InputStyles = HidNpadStyleSet_NpadStandard | HidNpadStyleTag_NpadS
 /// How long Loader stays parked for a game's second code mount. It never
 /// comes when Loader was parked between the two.
 constexpr u64 SecondMountWaitNs = 5000000000;
+/// Maximum time waitForProcess() waits for PM to expose a launched process
+/// before resetting cleanly to OpenPackage so a cancelled/failed launch cannot
+/// wedge GameArm forever.
+constexpr u64 WaitProcessTimeoutNs = 15000000000;
+/// How often waitForProcess() polls PM while waiting for a process to appear.
+constexpr u64 WaitProcessPollIntervalNs = 50000000;
+/// How often pollProcessExit() polls PM while an armed process runs.
+constexpr u64 ExitPollIntervalNs = 100000000;
+/// Fast poll cadence while Loader's gate is actively parked or recovering.
+constexpr u64 ActiveGateWaitNs = 1000000;
+
+u64 remainingWaitNs(u64 now_tick, u64 deadline_tick) {
+    const u64 ticks = ounce::remainingTicks(now_tick, deadline_tick);
+    if (!ticks) return 0;
+    const u64 ns = armTicksToNs(ticks);
+    return ns ? ns : 1;
+}
 
 /// Switch 2 games and Switch 2 Editions (04 IDs) and Switch 1 games (01).
 bool isApplicationProgram(u64 program_id) {
@@ -390,6 +407,37 @@ HenGameStatus GameArm::status() const {
     return status_;
 }
 
+u64 GameArm::nextStepWaitNs(u64 now_tick) const {
+    switch (state_) {
+    case State::Inactive:
+    case State::Fault:
+        return UINT64_MAX;
+    case State::OpenPackage:
+    case State::ParkGate:
+        return 0;
+    case State::WaitForInput:
+        return sample_window_.pending
+                   ? remainingWaitNs(now_tick, sample_window_.ready_tick)
+                   : 0;
+    case State::WaitRequest:
+    case State::RecoveringGate:
+        return ActiveGateWaitNs;
+    case State::WaitProcess:
+        return wait_process_next_poll_
+                   ? remainingWaitNs(now_tick, wait_process_next_poll_)
+                   : 0;
+    case State::CapturePolicy:
+        return capture_next_tick_
+                   ? remainingWaitNs(now_tick, capture_next_tick_)
+                   : 0;
+    case State::WaitExit:
+        return exit_next_poll_tick_
+                   ? remainingWaitNs(now_tick, exit_next_poll_tick_)
+                   : 0;
+    }
+    return UINT64_MAX;
+}
+
 void GameArm::fault(Result result) {
     const GameTraceSnapshot previous = trace_.snapshot();
     const u32 cause = gate_failure_step_
@@ -484,6 +532,10 @@ Result GameArm::openPackage() {
     active_title_ = 0;
     active_storage_ = 0;
     capture_pending_ = false;
+    sample_window_.reset();
+    wait_process_deadline_ = 0;
+    wait_process_next_poll_ = 0;
+    exit_next_poll_tick_ = 0;
     gate_failure_step_ = 0;
     step_started_ = false;
     before_step_count_ = 0;
@@ -519,10 +571,16 @@ bool GameArm::applicationRunning() const {
 /// must still be held when a game's first code mount arrives.
 Result GameArm::waitForInput() {
     const InputChoice choice = sampleOverrideButton();
+    if (choice == InputChoice::Pending) {
+        return 0;
+    }
     if (choice == InputChoice::Unknown) {
         reapplyInputSettings();
     }
     if (choice != InputChoice::Pressed || applicationRunning()) {
+        // Start the next 50 ms sampling window immediately so the main loop
+        // sleeps cleanly in svcReplyAndReceive() instead of polling again.
+        beginSampleWindow();
         return 0;
     }
 
@@ -536,6 +594,8 @@ Result GameArm::waitForInput() {
         capture_pending_ = true;
         capture_attempts_ = 0;
         capture_next_tick_ = 0;
+        wait_process_deadline_ = armGetSystemTick() + armNsToTicks(WaitProcessTimeoutNs);
+        wait_process_next_poll_ = 0;
         trace_.write(GameTracePoint_FirstLaunchCapture);
         state_ = State::WaitProcess;
         status_.phase = HenGamePhase_WaitingForProcess;
@@ -649,43 +709,57 @@ bool GameArm::overrideButtonHeld() const {
     return false;
 }
 
-GameArm::InputChoice GameArm::sampleOverrideButton() {
-    const auto& ids = InputIds;
-    u64 previous[sizeof(ids) / sizeof(ids[0])] = {};
-    bool baseline_valid[sizeof(ids) / sizeof(ids[0])] = {};
-    for (size_t index = 0; index < sizeof(ids) / sizeof(ids[0]); index++) {
+void GameArm::beginSampleWindow() {
+    static_assert(sizeof(InputIds) / sizeof(InputIds[0]) ==
+                  ounce::OverrideSampleWindow::MaxPads);
+    sample_window_.reset();
+    for (size_t index = 0; index < sizeof(InputIds) / sizeof(InputIds[0]); index++) {
         HidNpadSystemExtState state = {};
-        if (hidGetNpadStatesSystemExt(ids[index], &state, 1) == 1 &&
+        if (hidGetNpadStatesSystemExt(InputIds[index], &state, 1) == 1 &&
             (state.attributes & HidNpadAttribute_IsConnected) &&
-                   state.sampling_number != 0) {
-            previous[index] = state.sampling_number;
-            baseline_valid[index] = true;
+            state.sampling_number != 0) {
+            sample_window_.previous[index] = state.sampling_number;
+            sample_window_.baseline_valid[index] = true;
         }
     }
-    svcSleepThread(InputSampleIntervalNs);
+    sample_window_.begin(armGetSystemTick(), armNsToTicks(InputSampleIntervalNs));
+}
+
+GameArm::InputChoice GameArm::sampleOverrideButton() {
+    const u64 now = armGetSystemTick();
+    if (!sample_window_.pending) {
+        beginSampleWindow();
+        return InputChoice::Pending;
+    }
+    if (!sample_window_.ready(now)) {
+        return InputChoice::Pending;
+    }
+
     bool fresh = false;
     bool incomplete = false;
-    for (size_t index = 0; index < sizeof(ids) / sizeof(ids[0]); index++) {
+    for (size_t index = 0; index < sizeof(InputIds) / sizeof(InputIds[0]); index++) {
         HidNpadSystemExtState state = {};
-        if (!baseline_valid[index]) {
-            const bool observed = hidGetNpadStatesSystemExt(ids[index], &state, 1) == 1;
+        if (!sample_window_.baseline_valid[index]) {
+            const bool observed = hidGetNpadStatesSystemExt(InputIds[index], &state, 1) == 1;
             if (!observed || (state.attributes & HidNpadAttribute_IsConnected)) {
                 incomplete = true;
             }
             continue;
         }
-        if (hidGetNpadStatesSystemExt(ids[index], &state, 1) != 1 ||
-            state.sampling_number <= previous[index] ||
+        if (hidGetNpadStatesSystemExt(InputIds[index], &state, 1) != 1 ||
+            state.sampling_number <= sample_window_.previous[index] ||
             !(state.attributes & HidNpadAttribute_IsConnected)) {
             incomplete = true;
             continue;
         }
         fresh = true;
         if (state.buttons & override_button_) {
+            sample_window_.reset();
             trace_.write(GameTracePoint_InputSample, 0, static_cast<u32>(index + 1));
             return InputChoice::Pressed;
         }
     }
+    sample_window_.reset();
     const InputChoice choice = fresh && !incomplete ? InputChoice::Released
                                                     : InputChoice::Unknown;
     trace_.write(GameTracePoint_InputSample, 0,
@@ -831,11 +905,55 @@ Result GameArm::receiveGameMount() {
 }
 
 Result GameArm::waitForProcess() {
+    const u64 now = armGetSystemTick();
+    if (wait_process_next_poll_ && now < wait_process_next_poll_) {
+        return 0;
+    }
+    wait_process_next_poll_ = now + armNsToTicks(WaitProcessPollIntervalNs);
+
     u64 pid = 0;
     Result rc = active_title_ ? pmdmntGetProcessId(&pid, active_title_)
                               : pmdmntGetApplicationProcessId(&pid);
     if (rc == ProcessNotFound) {
-        if (capture_pending_ && !overrideButtonHeld()) state_ = State::OpenPackage;
+        if (capture_pending_ && !overrideButtonHeld()) {
+            wait_process_deadline_ = 0;
+            wait_process_next_poll_ = 0;
+            state_ = State::OpenPackage;
+            return 0;
+        }
+        if (wait_process_deadline_ && now >= wait_process_deadline_) {
+            // Do not close the donor package while Loader still holds its
+            // CodeFS domain entry.
+            if (package_ && code_.address) {
+                ounce::DomainEntry entries[ounce::MaxDomainEntries];
+                u32 count = 0;
+                GameMount final_mount(*memory_, mount_config_);
+                R_TRY(final_mount.snapshot(entries, count));
+                if (containsEntry(entries, count, code_.address)) {
+                    return 0;
+                }
+            }
+            hen::logWrite("hen game-arm: waitForProcess timed out (title=%016llx)",
+                          static_cast<unsigned long long>(active_title_));
+            if (package_) {
+                package_->close();
+                R_TRY(publishCodeFsDonor(0));
+            }
+            package_.reset();
+            mount_.reset();
+            gate_.reset();
+            if (published_homebrew_program_) {
+                R_TRY(publishHomebrewProgram(0));
+            }
+            allow_bridge_process_ = false;
+            capture_pending_ = false;
+            active_title_ = 0;
+            active_storage_ = 0;
+            wait_process_deadline_ = 0;
+            wait_process_next_poll_ = 0;
+            status_.result = KERNELRESULT(TimedOut);
+            state_ = State::OpenPackage;
+        }
         return 0;
     }
     if (R_FAILED(rc) || !pid) {
@@ -855,6 +973,9 @@ Result GameArm::waitForProcess() {
         }
         active_title_ = title;
     }
+    wait_process_deadline_ = 0;
+    wait_process_next_poll_ = 0;
+    exit_next_poll_tick_ = 0;
     status_.process_id = pid;
     // Loader has made the process: its code mounts are done.
     if (published_homebrew_program_) R_TRY(publishHomebrewProgram(0));
@@ -937,6 +1058,12 @@ Result GameArm::capturePolicy() {
 }
 
 Result GameArm::pollProcessExit() {
+    const u64 now = armGetSystemTick();
+    if (exit_next_poll_tick_ && now < exit_next_poll_tick_) {
+        return 0;
+    }
+    exit_next_poll_tick_ = now + armNsToTicks(ExitPollIntervalNs);
+
     u64 program_id = 0;
     Result rc = pmdmntGetProgramId(&program_id, status_.process_id);
     if (R_SUCCEEDED(rc)) {
@@ -999,6 +1126,8 @@ Result GameArm::restoreGate(Result result, State on_success) {
 void GameArm::resumeAfterRestore(State target) {
     if (target == State::WaitProcess) {
         status_.phase = HenGamePhase_WaitingForProcess;
+        wait_process_deadline_ = armGetSystemTick() + armNsToTicks(WaitProcessTimeoutNs);
+        wait_process_next_poll_ = 0;
     }
     state_ = target;
 }

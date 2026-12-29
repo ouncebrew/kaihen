@@ -20,6 +20,7 @@
 #include <switch/arm/counter.h>
 #include "server.hpp"
 #include "log.hpp"
+#include "loop_timing.hpp"
 #include "plugin_image.hpp"
 #include "../../common/plugin_folder.hpp"
 #include "../../common/sd_writer.hpp"
@@ -28,8 +29,25 @@ namespace {
 
 /// The service space that HEN registers mig:usr in.
 constexpr u32 MigrationServiceSpace = 1;
-/// How long the loop sleeps when no request is waiting.
+/// How long the loop sleeps for active polling states (gate parked, reload,
+/// or no wait handles).
 constexpr u64 IdleSleepNs = 1000000;
+/// Grace window for an in-flight application notice to finish before a stop
+/// action assumes the plugin's control thread is wedged.
+constexpr u64 AppNotifyGraceNs = 500000000;
+/// Reap cadence while a fresh (< AppNotifyGraceNs) application notice is in flight.
+constexpr u64 AppNotifyReapPollNs = 10000000;
+/// Poll cadence when RO was lost and we wait to see if the new RO recovers.
+constexpr u64 RoLostPollNs = 50000000;
+constexpr size_t AppNotifyStackSize = 0x4000;
+constexpr int AppNotifyPriority = 0x2C;
+
+u64 remainingWaitNs(u64 now_tick, u64 deadline_tick) {
+    const u64 ticks = ounce::remainingTicks(now_tick, deadline_tick);
+    if (!ticks) return 0;
+    const u64 ns = armTicksToNs(ticks);
+    return ns ? ns : 1;
+}
 /// How long a plugin action waits for a game launch or the installation of
 /// LayeredFS to finish.
 constexpr u64 ActionWaitNs = 10000000000;
@@ -102,8 +120,12 @@ HenServer::~HenServer() {
     ounce::closeHandle(&reload_client_handle_);
     delete[] reload_plugins_;
     delete[] boot_status_;
+    reapAppNotifies();
     for (PluginRecord& plugin : plugins_) {
-        ounce::closeHandle(&plugin.control_session);
+        if (plugin.control_session != INVALID_HANDLE &&
+            !deferCloseIfNotifyInFlight(plugin.control_session)) {
+            ounce::closeHandle(&plugin.control_session);
+        }
     }
 }
 
@@ -130,11 +152,24 @@ Result HenServer::run() {
     for (;;) {
         WaitList waits;
         collectWaits(waits);
+        const u64 timeout_ns = computeWaitTimeoutNs();
+
+        if (waits.count == 0) {
+            const u64 sleep_ns = timeout_ns == UINT64_MAX ? IdleSleepNs : timeout_ns;
+            if (sleep_ns > 0) {
+                svcSleepThread(sleep_ns);
+            }
+            stepBetweenRequests();
+            if (exit_requested_) {
+                return 0;
+            }
+            continue;
+        }
 
         std::memset(armGetTls(), 0, ounce::MessageSize);
         s32 index = -1;
         const Result rc = svcReplyAndReceive(&index, waits.handles, waits.count,
-                                             INVALID_HANDLE, 0);
+                                             INVALID_HANDLE, timeout_ns);
         if (index < 0 || index >= waits.count) {
             if (rc == KERNELRESULT(TimedOut)) {
                 stepBetweenRequests();
@@ -145,6 +180,16 @@ Result HenServer::run() {
             }
             if (R_FAILED(rc)) {
                 return rc;
+            }
+            continue;
+        }
+        if (index == waits.launch_event_index) {
+            if (R_FAILED(rc)) {
+                return rc;
+            }
+            stepBetweenRequests();
+            if (exit_requested_) {
+                return 0;
             }
             continue;
         }
@@ -171,6 +216,7 @@ Result HenServer::run() {
 void HenServer::collectWaits(WaitList& waits) const {
     waits.count = 0;
     waits.port_index = -1;
+    waits.launch_event_index = -1;
     if (port_ != INVALID_HANDLE) {
         waits.port_index = waits.count;
         waits.handles[waits.count++] = port_;
@@ -189,21 +235,109 @@ void HenServer::collectWaits(WaitList& waits) const {
             waits.handles[waits.count++] = homebrew_sessions_[index];
         }
     }
+    // Only watch PM's application launch event when stepBetweenRequests() can
+    // immediately consume it; otherwise a signalled event would wake in a loop.
+    const Handle launch_event = layeredfs_.launchEventHandle();
+    if (launch_event != INVALID_HANDLE && !launcher_.ownsGate() &&
+        !old_hen_process_ && !reloader_.busy() &&
+        !ro_reloader_.busy() && !roLost() && !exit_requested_) {
+        waits.launch_event_index = waits.count;
+        waits.handles[waits.count++] = launch_event;
+    }
+}
+
+u64 HenServer::computeWaitTimeoutNs() const {
+    if (exit_requested_) return 0;
+
+    const u64 now = armGetSystemTick();
+    u64 wait = UINT64_MAX;
+
+    // Async application notice threads waiting to be reaped.
+    for (const AppNotifyCall* call = app_notifies_; call; call = call->next) {
+        if (call->done.load(std::memory_order_acquire)) {
+            return 0;
+        }
+        const u64 grace_end = call->started_tick + armNsToTicks(AppNotifyGraceNs);
+        wait = ounce::minWaitNs(wait, now < grace_end ? AppNotifyReapPollNs : ApplicationPollNs);
+    }
+
+    if (reloader_.busy()) {
+        return IdleSleepNs;
+    }
+    if (reload_status_.phase == HenReloadPhase_Waiting) {
+        wait = ounce::minWaitNs(wait, remainingWaitNs(now, reload_next_check_));
+    }
+
+    if (ro_reloader_.busy() || roLost()) {
+        return ounce::minWaitNs(wait, roLost() ? RoLostPollNs : IdleSleepNs);
+    }
+    if (old_hen_process_) {
+        if (!game_.started()) {
+            return wait;
+        }
+        return ounce::minWaitNs(wait, remainingWaitNs(now, reload_next_check_));
+    }
+
+    if (!startup_plugins_found_ && game_.started() && !game_.holdsLoader()) {
+        wait = ounce::minWaitNs(wait, remainingWaitNs(now, startup_next_attempt_));
+    }
+    if (boot_plugins_taken_ && !boot_plugins_listed_ && startup_plugins_found_) {
+        return 0;
+    }
+    if (launcher_.busy() || action_status_.phase == HenPluginActionPhase_Waiting) {
+        wait = ounce::minWaitNs(wait, IdleSleepNs);
+    }
+    if (reload_plugins_ && !launcher_.busy() &&
+        action_status_.phase != HenPluginActionPhase_Waiting) {
+        const bool boot = boot_plugins_listed_ && !restarting_plugins_;
+        const bool ready = reload_plugin_starting_ ||
+            (boot && game_.status().phase == HenGamePhase_Fault) ||
+            layeredfs_.settled() ||
+            (boot ? now >= boot_layeredfs_deadline_ : now >= takeover_deadline_);
+        wait = ounce::minWaitNs(wait, ready ? 0 : IdleSleepNs);
+    }
+
+    if (!launcher_.busy() && !reloader_.busy() && !game_.holdsLoader() &&
+        plugin_count_ > 0 && serviceIsActive(pmdmntGetServiceSession())) {
+        if (published_program_ == PublishUnknown) {
+            return 0;
+        }
+        bool needs_notify = false;
+        for (u32 index = 0; index < plugin_count_; index++) {
+            if (plugins_[index].notified_program != published_program_ &&
+                !findAppNotify(plugins_[index].control_session)) {
+                needs_notify = true;
+                break;
+            }
+        }
+        if (needs_notify) {
+            wait = ounce::minWaitNs(wait, remainingWaitNs(now, notify_retry_tick_));
+        }
+        wait = ounce::minWaitNs(wait, remainingWaitNs(now, application_next_poll_));
+    }
+
+    if (!launcher_.ownsGate()) {
+        wait = ounce::minWaitNs(wait, layeredfs_.nextStepWaitNs(now));
+        if (!layeredfs_.isInstalling() &&
+            layeredfs_.status().phase != HenLayeredFsPhase_Unsafe) {
+            wait = ounce::minWaitNs(wait, game_.nextStepWaitNs(now));
+        }
+    }
+    return wait;
 }
 
 /// Advances plugin actions, LayeredFS and game arming between incoming
 /// requests. An action that starts a plugin has the Loader gate and FS's
 /// memory to itself.
 void HenServer::stepBetweenRequests() {
+    reapAppNotifies();
     stepReload();
     if (ro_reloader_.busy() || roLost()) {
         stepRoReload();
-        svcSleepThread(IdleSleepNs);
         return;
     }
     if (old_hen_process_ || reloader_.busy() || exit_requested_) {
         stepTakeover();
-        svcSleepThread(IdleSleepNs);
         return;
     }
     if (!startup_plugins_found_ && game_.started() && !game_.holdsLoader() &&
@@ -223,7 +357,6 @@ void HenServer::stepBetweenRequests() {
     if (!launcher_.ownsGate() && layeredfs_.step()) {
         game_.step();
     }
-    svcSleepThread(IdleSleepNs);
 }
 
 void HenServer::acceptSession() {
@@ -795,49 +928,145 @@ Result HenServer::adoptPlugin(const HenPluginRecord& plugin, Handle control_sess
     if (plugin_count_ == HEN_MAX_PLUGINS) {
         return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
-    plugins_[plugin_count_++] = {name, plugin.process_id, control_session};
-    // The new plugin has not been told the running application yet.
-    published_program_ = PublishUnknown;
+    plugins_[plugin_count_++] = {name, plugin.process_id, control_session, PublishUnknown};
+    // Poll PM promptly so the new plugin receives the current application.
+    application_next_poll_ = 0;
+    notify_retry_tick_ = 0;
     return 0;
+}
+
+void HenServer::appNotifyThread(void* argument) {
+    auto* call = static_cast<AppNotifyCall*>(argument);
+    Service control = {};
+    serviceCreate(&control, call->session);
+    control.own_handle = false;
+    call->result = serviceDispatchIn(&control, HEN_PLUGIN_CONTROL_APPLICATION, call->program_id);
+    call->done.store(true, std::memory_order_release);
+}
+
+HenServer::AppNotifyCall* HenServer::findAppNotify(Handle session) const {
+    if (session == INVALID_HANDLE) {
+        return nullptr;
+    }
+    for (AppNotifyCall* call = app_notifies_; call; call = call->next) {
+        if (call->session == session) {
+            return call;
+        }
+    }
+    return nullptr;
+}
+
+bool HenServer::deferCloseIfNotifyInFlight(Handle session) {
+    AppNotifyCall* call = findAppNotify(session);
+    if (!call) {
+        return false;
+    }
+    call->close_on_finish = true;
+    return true;
+}
+
+bool HenServer::dispatchAppNotify(Handle session, u64 program_id) {
+    auto* call = new (std::nothrow) AppNotifyCall;
+    if (!call) {
+        return false;
+    }
+    call->session = session;
+    call->program_id = program_id;
+    call->started_tick = armGetSystemTick();
+    Result rc = threadCreate(&call->thread, appNotifyThread, call, nullptr,
+                             AppNotifyStackSize, AppNotifyPriority, -2);
+    if (R_SUCCEEDED(rc)) {
+        rc = threadStart(&call->thread);
+        if (R_FAILED(rc)) {
+            threadClose(&call->thread);
+        }
+    }
+    if (R_FAILED(rc)) {
+        delete call;
+        return false;
+    }
+    call->next = app_notifies_;
+    app_notifies_ = call;
+    return true;
+}
+
+void HenServer::reapAppNotifies() {
+    for (AppNotifyCall** link = &app_notifies_; *link;) {
+        AppNotifyCall* call = *link;
+        if (!call->done.load(std::memory_order_acquire)) {
+            link = &call->next;
+            continue;
+        }
+        *link = call->next;
+        threadWaitForExit(&call->thread);
+        threadClose(&call->thread);
+        const Handle session = call->session;
+        const Result result = call->result;
+        const bool close_on_finish = call->close_on_finish;
+        delete call;
+
+        if (close_on_finish) {
+            svcCloseHandle(session);
+        } else if (result == KERNELRESULT(ConnectionClosed)) {
+            for (u32 index = 0; index < plugin_count_; index++) {
+                if (plugins_[index].control_session == session) {
+                    removePlugin(index);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 /// Tells every plugin the program ID of the running application when it has
 /// changed, or when a plugin was adopted since the last time. PM is asked at
-/// most every ApplicationPollNs. A plugin that does not know the notice answers
-/// BadInput, and that is ignored. A plugin whose control session closed is
-/// removed.
+/// most every ApplicationPollNs, and skipped when no plugin service is loaded.
+/// Notices are dispatched asynchronously so a wedged plugin cannot stall HEN.
 void HenServer::publishApplication() {
+    if (!plugin_count_) {
+        published_program_ = PublishUnknown;
+        notify_retry_tick_ = 0;
+        return;
+    }
     // GameArm lends HEN its pm:dmnt session once it has opened the game monitor.
     if (!serviceIsActive(pmdmntGetServiceSession())) {
         return;
     }
     const u64 now = armGetSystemTick();
-    if (published_program_ != PublishUnknown && now < application_next_poll_) {
-        return;
-    }
-    application_next_poll_ = now + armNsToTicks(ApplicationPollNs);
-
-    // Zero for the Home Menu, and when PM has no application process.
-    u64 program_id = 0;
-    u64 process_id = 0;
-    if (R_SUCCEEDED(pmdmntGetApplicationProcessId(&process_id)) && process_id) {
-        if (R_FAILED(pmdmntGetProgramId(&program_id, process_id))) {
-            program_id = 0;
+    if (published_program_ == PublishUnknown || now >= application_next_poll_) {
+        application_next_poll_ = now + armNsToTicks(ApplicationPollNs);
+        // Zero for the Home Menu, and when PM has no application process.
+        u64 program_id = 0;
+        u64 process_id = 0;
+        if (R_SUCCEEDED(pmdmntGetApplicationProcessId(&process_id)) && process_id) {
+            if (R_FAILED(pmdmntGetProgramId(&program_id, process_id))) {
+                program_id = 0;
+            }
+        }
+        if (program_id != published_program_) {
+            published_program_ = program_id;
+            notify_retry_tick_ = 0;
         }
     }
-    if (program_id == published_program_) {
+
+    if (notify_retry_tick_ && now < notify_retry_tick_) {
         return;
     }
-    published_program_ = program_id;
-
-    // Down from the end, so that removing a plugin leaves the rest in place.
-    for (u32 index = plugin_count_; index > 0; index--) {
-        Service control = {};
-        serviceCreate(&control, plugins_[index - 1].control_session);
-        control.own_handle = false;
-        const Result rc = serviceDispatchIn(&control, HEN_PLUGIN_CONTROL_APPLICATION, program_id);
-        if (rc == KERNELRESULT(ConnectionClosed)) {
-            removePlugin(index - 1);
+    notify_retry_tick_ = 0;
+    for (u32 index = 0; index < plugin_count_; index++) {
+        PluginRecord& plugin = plugins_[index];
+        if (plugin.notified_program == published_program_) {
+            continue;
+        }
+        if (findAppNotify(plugin.control_session)) {
+            continue;
+        }
+        if (dispatchAppNotify(plugin.control_session, published_program_)) {
+            plugin.notified_program = published_program_;
+        } else {
+            // Back off rather than spinning if thread creation fails transiently.
+            notify_retry_tick_ = now + armNsToTicks(ApplicationPollNs);
+            break;
         }
     }
 }
@@ -963,12 +1192,16 @@ void HenServer::publishGameModules() {
 }
 
 void HenServer::removePlugin(u32 index) {
-    ounce::closeHandle(&plugins_[index].control_session);
+    const Handle session = plugins_[index].control_session;
+    plugins_[index].control_session = INVALID_HANDLE;
     plugin_count_--;
     for (u32 next = index; next < plugin_count_; next++) {
         plugins_[next] = plugins_[next + 1];
     }
     plugins_[plugin_count_] = {};
+    if (session != INVALID_HANDLE && !deferCloseIfNotifyInFlight(session)) {
+        svcCloseHandle(session);
+    }
 }
 
 /// Stops listing the plugins whose process has exited. It runs before the
@@ -1165,9 +1398,21 @@ void HenServer::stepPluginAction() {
     if (action_status_.phase != HenPluginActionPhase_Waiting) {
         return;
     }
+    // Give a freshly dispatched application notice a brief window to finish so
+    // healthy plugins still get a graceful RequestExit on their control session.
+    bool notify_grace = false;
+    for (u32 index = 0; index < plugin_count_; index++) {
+        if (ounce::samePluginName(plugins_[index].name.name, action_.name.name)) {
+            if (const AppNotifyCall* call = findAppNotify(plugins_[index].control_session)) {
+                const u64 grace_end = call->started_tick + armNsToTicks(AppNotifyGraceNs);
+                notify_grace = armGetSystemTick() < grace_end;
+            }
+            break;
+        }
+    }
     // Stopping needs no Loader gate.
-    if (!PluginLauncher::startsPlugin(action_.action) ||
-        (game_.gateIsFree() && layeredfs_.canPause())) {
+    if (!notify_grace && (!PluginLauncher::startsPlugin(action_.action) ||
+                          (game_.gateIsFree() && layeredfs_.canPause()))) {
         beginPluginAction();
     } else if (armGetSystemTick() >= action_deadline_) {
         action_status_.phase = HenPluginActionPhase_Finished;
@@ -1193,8 +1438,16 @@ void HenServer::beginPluginAction() {
     }
     for (u32 index = 0; index < plugin_count_; index++) {
         if (ounce::samePluginName(plugins_[index].name.name, action_.name.name)) {
-            request.old_control = plugins_[index].control_session;
-            plugins_[index].control_session = INVALID_HANDLE;
+            const Handle session = plugins_[index].control_session;
+            if (deferCloseIfNotifyInFlight(session)) {
+                // Control thread is still blocked in an application notice;
+                // leave handle ownership with the in-flight call so stop falls
+                // back to termination without closing a live handle.
+                request.old_control = INVALID_HANDLE;
+            } else {
+                request.old_control = session;
+                plugins_[index].control_session = INVALID_HANDLE;
+            }
             removePlugin(index);
             break;
         }
@@ -1407,7 +1660,8 @@ Result HenServer::beginReload() {
         PluginLauncher::RunningPlugin& plugin = request.plugins[request.plugin_count++];
         plugin = {process.process_id, INVALID_HANDLE, process.closing};
         for (u32 listed = 0; listed < plugin_count_; listed++) {
-            if (plugins_[listed].process_id == process.process_id) {
+            if (plugins_[listed].process_id == process.process_id &&
+                !findAppNotify(plugins_[listed].control_session)) {
                 plugin.control = plugins_[listed].control_session;
             }
         }

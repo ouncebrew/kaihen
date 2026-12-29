@@ -44,6 +44,11 @@ class ApplicationLaunchHook {
                        bool published = false);
     void recordOverlayRoute(u32 route);
     bool active() const;
+    /// The kernel readable event signalled when PM creates a new application,
+    /// or INVALID_HANDLE unless WaitingForEvent.
+    Handle eventHandle() const;
+    /// Nanoseconds until step() next needs to run (UINT64_MAX when event-driven).
+    u64 nextStepWaitNs(u64 now_tick) const;
     HenApplicationLaunchStatus status() const;
 
   private:

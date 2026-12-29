@@ -80,8 +80,11 @@ class LaunchWatchdog {
     static void threadMain(void* argument);
     void run();
     void fire();
+    void wake();
 
     Thread thread_ = {};
+    Handle wake_write_ = INVALID_HANDLE;
+    Handle wake_read_ = INVALID_HANDLE;
     bool thread_started_ = false;
     std::atomic<bool> running_{false};
     std::atomic<u32> state_{State_Idle};
