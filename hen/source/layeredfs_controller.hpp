@@ -86,6 +86,14 @@ class LayeredFsController {
     void retireViews();
     /// True when PM holds a new application. It makes no PM call.
     bool launchArrived() const { return application_hook_.launchArrived(); }
+    /// The kernel readable event signalled when PM creates a new application,
+    /// or INVALID_HANDLE unless the hook is waiting for one.
+    Handle launchEventHandle() const { return application_hook_.eventHandle(); }
+    /// True while step() is still advancing the LayeredFS installation.
+    bool isInstalling() const { return installing(); }
+    /// Nanoseconds until step() next needs to run (UINT64_MAX when idle on
+    /// launchEventHandle()).
+    u64 nextStepWaitNs(u64 now_tick) const;
     /// LayeredFsInstallation::uninstall(), for a HEN reload.
     Result remove(HenLayeredFsCarry* carry, bool* changed);
     /// Stops holding new applications, for a HEN reload. Asks PM.

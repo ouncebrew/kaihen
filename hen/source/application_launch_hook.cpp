@@ -17,6 +17,7 @@
 #include <switch.h>
 #include <switch/arm/counter.h>
 #include "application_launch_hook.hpp"
+#include "loop_timing.hpp"
 
 namespace {
 
@@ -24,6 +25,7 @@ constexpr Result ProcessNotFound = MAKERESULT(15, 1);
 constexpr Result ProcessAlreadyStarted = MAKERESULT(15, 2);
 constexpr u64 RegistrationRetryNs = 1000000000;
 constexpr u64 ReleaseRetryNs = 50000000;
+constexpr u64 ActiveStepWaitNs = 1000000;
 constexpr u32 ReleaseAttempts = 100;
 
 } // namespace
@@ -36,6 +38,28 @@ ApplicationLaunchHook::~ApplicationLaunchHook() {
 bool ApplicationLaunchHook::launchArrived() const {
     return holdingLaunch() || (state_ == State::WaitingForEvent &&
         R_SUCCEEDED(svcWaitSynchronizationSingle(event_.revent, 0)));
+}
+
+Handle ApplicationLaunchHook::eventHandle() const {
+    return state_ == State::WaitingForEvent ? event_.revent : INVALID_HANDLE;
+}
+
+u64 ApplicationLaunchHook::nextStepWaitNs(u64 now_tick) const {
+    switch (state_) {
+    case State::Unregistered: {
+        if (!serviceIsActive(pmdmntGetServiceSession())) return UINT64_MAX;
+        const u64 ticks = ounce::remainingTicks(now_tick, next_registration_tick_);
+        if (!ticks) return 0;
+        const u64 ns = armTicksToNs(ticks);
+        return ns ? ns : 1;
+    }
+    case State::WaitingForEvent:
+        return UINT64_MAX;
+    case State::WaitingForProcessId:
+    case State::ResumePending:
+        return ActiveStepWaitNs;
+    }
+    return UINT64_MAX;
 }
 
 /// An application that PM holds must be started before this process exits.

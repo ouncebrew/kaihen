@@ -39,8 +39,7 @@ constexpr s32 WorkerWait_FirstSession = 2;
 //-----------------------------------------------------------------------------
 
 // The running application, as HEN reported it last. The control thread writes
-// it; pluginRunningApplication reads it.
-Mutex gApplicationLock;
+// it; pluginRunningApplication reads it lock-free.
 u64 gApplicationProgramId = 0;
 
 bool isControlCommand(const ounce::CmifRequest& request, u32 command) {
@@ -83,9 +82,7 @@ Result serveControlRequest(PluginService* service) {
              request.data_size >= sizeof(u64)) {
         u64 programId = 0;
         std::memcpy(&programId, request.data, sizeof(programId));
-        mutexLock(&gApplicationLock);
-        gApplicationProgramId = programId;
-        mutexUnlock(&gApplicationLock);
+        __atomic_store_n(&gApplicationProgramId, programId, __ATOMIC_RELEASE);
         rc = 0;
     }
     ounce::closeRequestHandles(request);
@@ -308,10 +305,7 @@ void closeEvents(PluginService* service) {
 } // namespace
 
 u64 pluginRunningApplication(void) {
-    mutexLock(&gApplicationLock);
-    const u64 programId = gApplicationProgramId;
-    mutexUnlock(&gApplicationLock);
-    return programId;
+    return __atomic_load_n(&gApplicationProgramId, __ATOMIC_ACQUIRE);
 }
 
 Result pluginServiceStart(PluginService* service, Handle control_session,

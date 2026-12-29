@@ -22,6 +22,7 @@
 #include "../../common/package.hpp"
 #include "../../common/loader_gate.hpp"
 #include "game_trace.hpp"
+#include "loop_timing.hpp"
 
 using GameMemory = ounce::RetainedMemory<ounce::MemoryWriter::RoProcess>;
 using GameGate = ounce::LoaderGate<ounce::MemoryWriter::RoProcess>;
@@ -78,6 +79,8 @@ class GameArm {
     Result replaceReaderSession(Handle session);
     bool started() const { return started_; }
     void step();
+    /// Nanoseconds until step() next needs to run (UINT64_MAX when inactive).
+    u64 nextStepWaitNs(u64 now_tick) const;
     HenGameStatus status() const;
 
   private:
@@ -97,6 +100,7 @@ class GameArm {
     };
 
     enum class InputChoice {
+        Pending,
         Unknown,
         Released,
         Pressed,
@@ -131,6 +135,7 @@ class GameArm {
     Result inspectGameRequest(const u8 request[ounce::LoaderRequestSize], GameRequest& kind,
                               u64& title, u8& storage) const;
     Result initializeInput();
+    void beginSampleWindow();
     InputChoice sampleOverrideButton();
     void reapplyInputSettings();
     void fault(Result result);
@@ -165,10 +170,14 @@ class GameArm {
     bool first_closed_ = false;
     u64 second_mount_deadline_ = 0;
     bool input_ready_ = false;
+    ounce::OverrideSampleWindow sample_window_ = {};
     u64 override_button_ = HidNpadButton_R;
     /// When the pad settings may be applied again (reapplyInputSettings).
     u64 input_reapply_tick_ = 0;
     bool input_reapplied_logged_ = false;
+    u64 wait_process_deadline_ = 0;
+    u64 wait_process_next_poll_ = 0;
+    u64 exit_next_poll_tick_ = 0;
     u64 active_title_ = 0;
     u8 active_storage_ = 0;
     bool configured_ = false;

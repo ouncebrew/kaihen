@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <switch.h>
 #include "../../common/control.h"
 #include "game_arm.hpp"
@@ -66,10 +67,13 @@ class HenServer {
     /// The sessions that the loop waits on, and the port before them while
     /// HEN has it.
     struct WaitList {
-        Handle handles[1 + 2 * MaxSessions];
-        SessionRef sessions[1 + 2 * MaxSessions]; ///< sessions[i] for handles[i], except the port.
+        static constexpr u32 Capacity = 1 + 2 * MaxSessions + 1;
+        static_assert(Capacity <= 64);
+        Handle handles[Capacity];
+        SessionRef sessions[Capacity]; ///< sessions[i] for handles[i], except the port/launch event.
         s32 count;
-        s32 port_index; ///< -1 once the port is released.
+        s32 port_index;         ///< -1 once the port is released.
+        s32 launch_event_index; ///< -1 unless waiting on PM's application launch event.
     };
 
     /// A request, copied out of the message buffer. Commands that make IPC
@@ -104,10 +108,29 @@ class HenServer {
         }
     };
 
+    /// Sentinel for "not yet notified of the running application".
+    static constexpr u64 PublishUnknown = ~static_cast<u64>(0);
+
     struct PluginRecord {
         HenPluginName name = {};
         u64 process_id = 0;
         Handle control_session = INVALID_HANDLE;
+        u64 notified_program = PublishUnknown;
+    };
+
+    /// An asynchronous HEN_PLUGIN_CONTROL_APPLICATION notice so a slow or
+    /// wedged plugin control thread cannot block HEN's main loop.
+    struct AppNotifyCall {
+        AppNotifyCall* next = nullptr;
+        Thread thread = {};
+        Handle session = INVALID_HANDLE;
+        u64 program_id = 0;
+        u64 started_tick = 0;
+        std::atomic<bool> done{false};
+        Result result = 0;
+        /// Set when the plugin is removed while this notice is still in flight;
+        /// reapAppNotifies() closes session only after the thread has exited.
+        bool close_on_finish = false;
     };
 
     /// A plugin's process, whether or not the plugin has a service. The ID
@@ -127,6 +150,7 @@ class HenServer {
 
     // The loop
     void collectWaits(WaitList& waits) const;
+    u64 computeWaitTimeoutNs() const;
     void stepBetweenRequests();
     void acceptSession();
     Result serveSession(SessionRef session);
@@ -168,6 +192,11 @@ class HenServer {
     void stepPluginAction();
     void beginPluginAction();
     void publishApplication();
+    void reapAppNotifies();
+    AppNotifyCall* findAppNotify(Handle session) const;
+    bool deferCloseIfNotifyInFlight(Handle session);
+    bool dispatchAppNotify(Handle session, u64 program_id);
+    static void appNotifyThread(void* argument);
     void finishPluginAction(const PluginLauncher::Outcome& outcome);
     HenPluginActionStatus pluginActionStatus() const;
 
@@ -238,10 +267,11 @@ class HenServer {
     GameModules game_modules_[HEN_MAX_GAME_MODULE_FOLDERS] = {};
     u32 game_module_count_ = 0;
     /// The program ID that the plugins were last told (0 for the Home Menu),
-    /// or PublishUnknown, which makes the next step tell every plugin.
-    static constexpr u64 PublishUnknown = ~static_cast<u64>(0);
+    /// or PublishUnknown before the first poll with plugins loaded.
     u64 published_program_ = PublishUnknown;
     u64 application_next_poll_ = 0;
+    u64 notify_retry_tick_ = 0;
+    AppNotifyCall* app_notifies_ = nullptr;
     HenStatus status_ = {};
     KaihenConfig config_ = {};
     GameArm game_ = {};

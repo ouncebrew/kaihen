@@ -15,12 +15,13 @@
  */
 
 #include <switch/arm/counter.h>
+#include "../../libkaihen/source/cmif_server.hpp"
 #include "launch_watchdog.hpp"
 
 namespace {
 
-/// How often the watchdog looks at the deadline.
-constexpr u64 PollIntervalNs = 50000000;
+/// Retry interval if the deadline passed before PM exposed a process ID.
+constexpr u64 RetryIntervalNs = 50000000;
 constexpr size_t ThreadStackSize = 0x4000;
 /// Above HEN's main thread, so that a busy main loop cannot starve it.
 constexpr int ThreadPriority = 0x2B;
@@ -28,27 +29,43 @@ constexpr int ThreadPriority = 0x2B;
 } // namespace
 
 LaunchWatchdog::~LaunchWatchdog() {
-    if (!thread_started_) return;
-    running_.store(false, std::memory_order_release);
-    threadWaitForExit(&thread_);
-    threadClose(&thread_);
+    if (thread_started_) {
+        running_.store(false, std::memory_order_release);
+        wake();
+        threadWaitForExit(&thread_);
+        threadClose(&thread_);
+        thread_started_ = false;
+    }
+    ounce::closeHandle(&wake_write_);
+    ounce::closeHandle(&wake_read_);
 }
 
 Result LaunchWatchdog::start() {
     if (thread_started_) return 0;
+    Result rc = svcCreateEvent(&wake_write_, &wake_read_);
+    if (R_FAILED(rc)) return rc;
+
     running_.store(true, std::memory_order_release);
-    Result rc = threadCreate(&thread_, threadMain, this, nullptr,
-                             ThreadStackSize, ThreadPriority, -2);
+    rc = threadCreate(&thread_, threadMain, this, nullptr,
+                      ThreadStackSize, ThreadPriority, -2);
     if (R_SUCCEEDED(rc)) {
         rc = threadStart(&thread_);
         if (R_FAILED(rc)) threadClose(&thread_);
     }
     if (R_FAILED(rc)) {
         running_.store(false, std::memory_order_release);
+        ounce::closeHandle(&wake_write_);
+        ounce::closeHandle(&wake_read_);
         return rc;
     }
     thread_started_ = true;
     return 0;
+}
+
+void LaunchWatchdog::wake() {
+    if (wake_write_ != INVALID_HANDLE) {
+        svcSignalEvent(wake_write_);
+    }
 }
 
 void LaunchWatchdog::arm(u64 limit_ns) {
@@ -57,6 +74,7 @@ void LaunchWatchdog::arm(u64 limit_ns) {
     deadline_tick_.store(armGetSystemTick() + armNsToTicks(limit_ns),
                          std::memory_order_relaxed);
     state_.store(State_Armed, std::memory_order_release);
+    wake();
 }
 
 void LaunchWatchdog::setProcess(u64 process_id) {
@@ -81,12 +99,15 @@ bool LaunchWatchdog::claimResume() {
 
 void LaunchWatchdog::resumeFailed() {
     u32 expected = State_Resuming;
-    state_.compare_exchange_strong(expected, State_Armed,
-                                   std::memory_order_acq_rel);
+    if (state_.compare_exchange_strong(expected, State_Armed,
+                                       std::memory_order_acq_rel)) {
+        wake();
+    }
 }
 
 void LaunchWatchdog::disarm() {
     state_.store(State_Idle, std::memory_order_release);
+    wake();
 }
 
 bool LaunchWatchdog::idle() const {
@@ -110,12 +131,27 @@ void LaunchWatchdog::threadMain(void* argument) {
 }
 
 void LaunchWatchdog::run() {
-    while (running_.load(std::memory_order_acquire)) {
-        svcSleepThread(PollIntervalNs);
-        if (state_.load(std::memory_order_acquire) != State_Armed) continue;
-        if (armGetSystemTick() < deadline_tick_.load(std::memory_order_relaxed))
-            continue;
-        fire();
+    for (;;) {
+        // Clear the wake event before observing state/running so an arm(),
+        // disarm(), or destructor wake arriving after the clear wakes the wait.
+        svcClearEvent(wake_read_);
+        if (!running_.load(std::memory_order_acquire)) break;
+
+        u64 wait_ns = UINT64_MAX;
+        if (state_.load(std::memory_order_acquire) == State_Armed) {
+            const u64 now = armGetSystemTick();
+            const u64 deadline = deadline_tick_.load(std::memory_order_relaxed);
+            if (now >= deadline) {
+                fire();
+                wait_ns = state_.load(std::memory_order_acquire) == State_Armed
+                              ? RetryIntervalNs
+                              : UINT64_MAX;
+            } else {
+                wait_ns = armTicksToNs(deadline - now);
+                if (wait_ns == 0) wait_ns = 1;
+            }
+        }
+        svcWaitSynchronizationSingle(wake_read_, wait_ns);
     }
 }
 

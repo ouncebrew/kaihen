@@ -20,6 +20,7 @@
 #include <new>
 #include <switch/arm/counter.h>
 #include "config.hpp"
+#include "loop_timing.hpp"
 #include "layeredfs_install_plan.hpp"
 #include "layeredfs_snapshot.hpp"
 #include "layeredfs_view_prep.hpp"
@@ -49,7 +50,15 @@ constexpr u32 ReloadRetireAttempts = 5;
 constexpr u64 ReloadRetryNs = 100000000ull;
 /// How long after a failure the module folders are written again.
 constexpr u64 ModuleFoldersRetryNs = 1000000000ull;
+constexpr u64 InstallStepWaitNs = 1000000ull;
 constexpr Result ProcessNotFound = MAKERESULT(15, 1);
+
+u64 remainingWaitNs(u64 now_tick, u64 deadline_tick) {
+    const u64 ticks = ounce::remainingTicks(now_tick, deadline_tick);
+    if (!ticks) return 0;
+    const u64 ns = armTicksToNs(ticks);
+    return ns ? ns : 1;
+}
 constexpr Result OverlayRetireBusy =
     MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
 
@@ -208,6 +217,25 @@ bool LayeredFsController::step() {
 bool LayeredFsController::canPause() const {
     return status_.phase != HenLayeredFsPhase_Unsafe && !installing() &&
         !application_hook_.holdingLaunch();
+}
+
+u64 LayeredFsController::nextStepWaitNs(u64 now_tick) const {
+    if (status_.phase == HenLayeredFsPhase_Unsafe) return UINT64_MAX;
+    if (installing()) return InstallStepWaitNs;
+    u64 wait = UINT64_MAX;
+    if (status_.phase == HenLayeredFsPhase_Ready || application_hook_.active()) {
+        wait = ounce::minWaitNs(wait, application_hook_.nextStepWaitNs(now_tick));
+    }
+    if (module_folders_changed_ && status_.phase == HenLayeredFsPhase_Ready &&
+        !game_.holdsLoader()) {
+        wait = ounce::minWaitNs(wait, remainingWaitNs(now_tick, module_folders_next_));
+    }
+    if (installation_ && overlay_process_id_ && !game_.holdsLoader() &&
+        (status_.phase == HenLayeredFsPhase_Ready ||
+         status_.phase == HenLayeredFsPhase_Disabled)) {
+        wait = ounce::minWaitNs(wait, remainingWaitNs(now_tick, next_overlay_exit_check_));
+    }
+    return wait;
 }
 
 bool LayeredFsController::settled() const {
