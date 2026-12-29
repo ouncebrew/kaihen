@@ -75,17 +75,22 @@ struct Request {
     s32 max_sessions = 0;
 };
 
-/// SM's rule for a service name: a nonempty name, and after the first NUL,
-/// only NULs.
+/// SM's rule for a service name: a nonempty printable ASCII name, and after
+/// the first NUL, only NULs.
 inline bool isValidServiceName(const SmServiceName& name) {
     if (name.name[0] == '\0')
         return false;
     bool ended = false;
     for (char c : name.name) {
-        if (c == '\0')
+        if (c == '\0') {
             ended = true;
-        else if (ended)
+        } else if (ended) {
             return false;
+        } else {
+            const unsigned char byte = static_cast<unsigned char>(c);
+            if (byte < 0x21 || byte > 0x7e)
+                return false;
+        }
     }
     return true;
 }

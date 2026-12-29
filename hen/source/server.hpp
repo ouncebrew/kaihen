@@ -19,6 +19,7 @@
 #include <switch.h>
 #include "../../common/control.h"
 #include "game_arm.hpp"
+#include "fs_root_proxy.hpp"
 #include "sm_proxy.hpp"
 #include "layeredfs_controller.hpp"
 #include "plugin_launcher.hpp"
@@ -54,8 +55,9 @@ class HenServer {
     static constexpr u32 MaxCopyHandles = 15;
 
     enum class SessionKind {
-        Control,  ///< A session on mig:usr.
-        Homebrew, ///< A session from CreateHomebrewSession.
+        Control,     ///< A session on mig:usr.
+        Homebrew,    ///< A session from CreateHomebrewSession.
+        FsRootProxy, ///< A lazy plugin FS root proxy session.
     };
 
     struct SessionRef {
@@ -66,8 +68,10 @@ class HenServer {
     /// The sessions that the loop waits on, and the port before them while
     /// HEN has it.
     struct WaitList {
-        Handle handles[1 + 2 * MaxSessions];
-        SessionRef sessions[1 + 2 * MaxSessions]; ///< sessions[i] for handles[i], except the port.
+        static constexpr u32 Capacity = 1 + 2 * MaxSessions + FsRootProxy::MaxSessions;
+        static_assert(Capacity <= 64);
+        Handle handles[Capacity];
+        SessionRef sessions[Capacity]; ///< sessions[i] for handles[i], except the port.
         s32 count;
         s32 port_index; ///< -1 once the port is released.
     };
@@ -223,7 +227,7 @@ class HenServer {
     /// sessions (GetServiceManager).
     Handle sm_session_ = INVALID_HANDLE;
     SmProxy sm_proxy_;
-    bool settings_ready_ = false;
+    FsRootProxy fs_root_proxy_;
     Handle sessions_[MaxSessions] = {};
     Handle homebrew_sessions_[MaxSessions] = {};
     Handle homebrew_processes_[MaxSessions] = {};

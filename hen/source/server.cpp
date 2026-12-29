@@ -75,7 +75,7 @@ bool hasBuffers(const HipcMetadata& meta) {
 } // namespace
 
 HenServer::HenServer()
-    : layeredfs_(game_, sm_proxy_), launcher_(game_, sm_proxy_),
+    : layeredfs_(game_, sm_proxy_), launcher_(game_, sm_proxy_, fs_root_proxy_),
       reloader_(game_, sm_proxy_, layeredfs_, launcher_),
       ro_reloader_(game_, sm_proxy_, launcher_) {}
 
@@ -83,11 +83,10 @@ HenServer::~HenServer() {
     // The installation's SD filesystem and RO session came through the FS
     // root and SM session: release them first.
     layeredfs_.closeInstallation();
+    fs_root_proxy_.setRoot(INVALID_HANDLE);
+    sm_proxy_.stop();
     ounce::closeHandle(&fs_root_);
     ounce::closeHandle(&sm_session_);
-    if (settings_ready_) {
-        setsysExit();
-    }
     for (Handle& session : sessions_) {
         ounce::closeHandle(&session);
     }
@@ -110,10 +109,6 @@ HenServer::~HenServer() {
 Result HenServer::initialize() {
     status_.protocol_version = HEN_PROTOCOL_VERSION;
     Result rc = svcGetProcessId(&status_.process_id, CUR_PROCESS_HANDLE);
-    if (R_SUCCEEDED(rc)) {
-        rc = setsysInitialize();
-        settings_ready_ = R_SUCCEEDED(rc);
-    }
     if (R_SUCCEEDED(rc)) {
         rc = smRegisterServiceInSpace(&port_, MigrationServiceSpace, smEncodeName("mig:usr"),
                                       false, MaxSessions);
@@ -189,6 +184,13 @@ void HenServer::collectWaits(WaitList& waits) const {
             waits.handles[waits.count++] = homebrew_sessions_[index];
         }
     }
+    Handle proxy_handles[FsRootProxy::MaxSessions];
+    u32 proxy_slots[FsRootProxy::MaxSessions];
+    const u32 proxy_count = fs_root_proxy_.collectSessions(proxy_handles, proxy_slots);
+    for (u32 i = 0; i < proxy_count; i++) {
+        waits.sessions[waits.count] = {SessionKind::FsRootProxy, proxy_slots[i]};
+        waits.handles[waits.count++] = proxy_handles[i];
+    }
 }
 
 /// Advances plugin actions, LayeredFS and game arming between incoming
@@ -242,6 +244,11 @@ void HenServer::acceptSession() {
 
 /// Answers the request that the session sent.
 Result HenServer::serveSession(SessionRef session) {
+    if (session.kind == SessionKind::FsRootProxy) {
+        fs_root_proxy_.serve(session.index);
+        return 0;
+    }
+
     const ReceivedRequest request = receiveRequest();
     if (request.type == CmifCommandType_Close) {
         closeSession(session);
@@ -276,6 +283,10 @@ Handle& HenServer::sessionHandle(SessionRef session) {
 }
 
 void HenServer::closeSession(SessionRef session) {
+    if (session.kind == SessionKind::FsRootProxy) {
+        fs_root_proxy_.closeSlot(session.index);
+        return;
+    }
     ounce::closeHandle(&sessionHandle(session));
     if (session.kind != SessionKind::Homebrew) {
         return;
@@ -457,9 +468,11 @@ void HenServer::serveControlCommand(const ReceivedRequest& request, CommandReply
         }
         break;
     case HenControlCommand_CloneFilesystemRoot:
-        // A plugin's FS root: a session of its own, not HEN's root.
+        // A plugin's lazy FS root proxy (falls back to a direct clone if all
+        // proxy slots are occupied). Plugins only consume an fsp-srv session
+        // once they actually initialize FS.
         if (!copies && fs_root_ != INVALID_HANDLE) {
-            reply.result = cmifCloneCurrentObject(fs_root_, &reply.copy_handle);
+            reply.result = fs_root_proxy_.openSession(&reply.copy_handle);
             reply.close_copy_after_send = R_SUCCEEDED(reply.result);
         }
         break;
@@ -538,8 +551,9 @@ void HenServer::serveHomebrewCommand(const ReceivedRequest& request, u32 index,
         reply.setData(layeredFsStatus());
         break;
     case HenHomebrewCommand_GetSettingsSession:
-        reply.result = cmifCloneCurrentObject(setsysGetServiceSession()->session,
-                                              &reply.copy_handle);
+        // Open set:sys lazily via HEN's own SM session instead of holding a
+        // permanent slot on the OS-oversubscribed 60-session set:sys port.
+        reply.result = smGetServiceOriginal(&reply.copy_handle, smEncodeName("set:sys"));
         reply.close_copy_after_send = R_SUCCEEDED(reply.result);
         break;
     case HenHomebrewCommand_GetProcessHandle:
@@ -686,21 +700,13 @@ void HenServer::serveHomebrewCommand(const ReceivedRequest& request, u32 index,
 // Control commands
 //-----------------------------------------------------------------------------
 
-/// Starts game arming on a clone of HEN's FS root. The game arm closes the
-/// bootstrap's process handle once it has started.
+/// Starts game arming borrowing HEN's FS root (matching LayeredFsController
+/// and PluginLauncher, avoiding an extra permanent fsp-srv session). The game
+/// arm closes the bootstrap's process handle once it has started.
 Result HenServer::startGameArm(Handle bootstrap_process) {
-    Handle root = INVALID_HANDLE;
-    Result rc = cmifCloneCurrentObject(fs_root_, &root);
-    if (R_FAILED(rc)) {
-        return rc;
-    }
     hen::logWrite("hen game-arm start (bootstrap process handle 0x%x)",
-        static_cast<unsigned>(bootstrap_process));
-    rc = game_.start(root, bootstrap_process);
-    if (R_FAILED(rc)) {
-        svcCloseHandle(root);
-    }
-    return rc;
+                  static_cast<unsigned>(bootstrap_process));
+    return game_.start(fs_root_, bootstrap_process);
 }
 
 /// Creates a session for a process that RO initialized, and keeps the
@@ -728,6 +734,7 @@ Result HenServer::adoptFilesystemRoot(Handle copied_root) {
         return MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized);
     }
     fs_root_ = copied_root;
+    fs_root_proxy_.setRoot(fs_root_);
     launcher_.setFilesystemRoot(fs_root_);
 
     // The configuration is read once, before game arming, LayeredFS and the
