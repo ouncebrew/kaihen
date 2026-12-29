@@ -91,29 +91,45 @@ Result SdWriter::begin(Handle root, const char* path, u64 size) {
     }
     filesystem_open_ = true;
 
-    rc = createSdParents(&filesystem_, path);
+    rc = beginOn(&filesystem_, path, size);
+    if (R_FAILED(rc)) {
+        close();
+    }
+    return rc;
+}
+
+Result SdWriter::beginOn(FsFileSystem* filesystem, const char* path, u64 size) {
+    if (filesystem != &filesystem_) {
+        close();
+    }
+    if (!filesystem || !isSdFilePath(path) || size > INT64_MAX) {
+        return InvalidPath;
+    }
+
+    active_fs_ = filesystem;
+    Result rc = createSdParents(active_fs_, path);
     if (R_FAILED(rc)) {
         close();
         return rc;
     }
 
     FsDirEntryType type = FsDirEntryType_File;
-    rc = fsFsGetEntryType(&filesystem_, path, &type);
+    rc = fsFsGetEntryType(active_fs_, path, &type);
     if (R_SUCCEEDED(rc)) {
         if (type != FsDirEntryType_File) {
             close();
             return InvalidPath;
         }
-        rc = fsFsDeleteFile(&filesystem_, path);
+        rc = fsFsDeleteFile(active_fs_, path);
         if (R_FAILED(rc)) {
             close();
             return rc;
         }
     }
 
-    rc = fsFsCreateFile(&filesystem_, path, static_cast<s64>(size), 0);
+    rc = fsFsCreateFile(active_fs_, path, static_cast<s64>(size), 0);
     if (R_SUCCEEDED(rc)) {
-        rc = fsFsOpenFile(&filesystem_, path, FsOpenMode_Write, &file_);
+        rc = fsFsOpenFile(active_fs_, path, FsOpenMode_Write, &file_);
     }
     if (R_FAILED(rc)) {
         close();
@@ -137,14 +153,14 @@ Result SdWriter::write(const void* bytes, size_t size) {
 }
 
 Result SdWriter::finish() {
-    if (!file_open_ || offset_ != expected_size_) {
+    if (!file_open_ || !active_fs_ || offset_ != expected_size_) {
         return InvalidPath;
     }
     Result rc = fsFileFlush(&file_);
     fsFileClose(&file_);
     file_open_ = false;
     if (R_SUCCEEDED(rc)) {
-        rc = fsFsCommit(&filesystem_);
+        rc = fsFsCommit(active_fs_);
     }
     close();
     return rc;
@@ -159,6 +175,7 @@ void SdWriter::close() {
         fsFsClose(&filesystem_);
         filesystem_open_ = false;
     }
+    active_fs_ = nullptr;
     offset_ = 0;
     expected_size_ = 0;
 }

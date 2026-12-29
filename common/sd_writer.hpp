@@ -31,12 +31,16 @@ class SdWriter {
     ~SdWriter();
 
     Result begin(Handle root, const char* path, u64 size);
+    /// Replaces path on a caller-owned SD filesystem without opening a second
+    /// FS session. The caller keeps filesystem open until after finish/close.
+    Result beginOn(FsFileSystem* filesystem, const char* path, u64 size);
     Result write(const void* bytes, size_t size);
     Result finish();
     void close();
 
   private:
     FsFileSystem filesystem_ = {};
+    FsFileSystem* active_fs_ = nullptr;
     FsFile file_ = {};
     u64 offset_ = 0;
     u64 expected_size_ = 0;
