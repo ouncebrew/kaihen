@@ -58,8 +58,9 @@ constexpr u32 ReloadPluginAttempts = 30;
 constexpr char ReloadFilePath[] = "/kaihen/hen-reload.txt";
 /// What happened to each plugin at boot, for the user (as the bootstrap writes it).
 constexpr char PluginStatusPath[] = "/kaihen/plugin-status.txt";
-/// How much ReadFilesystemMemory reads from FS at a time.
-constexpr size_t FilesystemReadChunk = 0x1000;
+/// How much ReadFilesystemMemory reads from FS at a time: one HIPC call per
+/// chunk, so larger chunks mean fewer calls for the same range.
+constexpr size_t FilesystemReadChunk = 0x10000;
 
 /// Hidden names are rejected: they are never plugin folders.
 bool validPluginName(const HenPluginName& name) {
@@ -939,8 +940,9 @@ Result HenServer::readFilesystemMemory(const ReceivedRequest& request,
     }
 
     u8* output = static_cast<u8*>(request.recv_buffer);
-    // Keep the client's mapped IPC buffer out of the FS storage call.
-    u8 chunk[FilesystemReadChunk];
+    // Keep the client's mapped IPC buffer out of the FS storage call. Static:
+    // too large for the stack, and only the main thread calls this.
+    static u8 chunk[FilesystemReadChunk];
     for (u64 offset = 0; offset < range.size && R_SUCCEEDED(rc); offset += sizeof(chunk)) {
         const size_t count = std::min<u64>(sizeof(chunk), range.size - offset);
         rc = channel.read(range.address + offset, chunk, count);
