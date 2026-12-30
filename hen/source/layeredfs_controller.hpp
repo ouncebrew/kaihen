@@ -91,6 +91,9 @@ class LayeredFsController {
     /// Stops holding new applications, for a HEN reload. Asks PM.
     void releaseLaunches() { application_hook_.release(); }
 
+    /// Re-scans /kaihen/contents/<program_id>/ on SD for a Switch 2 system
+    /// applet (04000000000010xx) and publishes (or removes) its RomFS view.
+    Result reloadSystemTitleView(u64 program_id);
     /// The reply of GetLayeredFsStatus.
     HenLayeredFsStatus status() const;
     /// The reply of GetApplicationLaunchStatus.
@@ -104,9 +107,12 @@ class LayeredFsController {
     // Launches and views
     void stepApplicationLaunch();
     void retireExitedOverlay();
+    void premountSystemTitles();
+    Result reloadSystemTitleViewInternal(u64 program_id, u64 min_heap_reserve);
     Result prepareApplicationOverlay(u64 program_id);
     Result openGameRomfs(GameMemory& memory, Service* program_root,
                          FsStorage* storage);
+    Result openSystemRomfs(u64 program_id, FsStorage* storage);
 
     // Installation
     bool installing() const;
@@ -121,7 +127,7 @@ class LayeredFsController {
 
     // Status
     void disable(HenLayeredFsDisabledReason reason, Result result);
-    void checkHealth();
+    void checkHealth(Result failure_result = 0);
     void writeStatusFile() const;
 
     GameArm& game_;
@@ -143,6 +149,7 @@ class LayeredFsController {
     u64 last_prepared_process_ = 0;
     u64 overlay_process_id_ = 0;
     u64 next_overlay_exit_check_ = 0;
+    bool system_premounted_ = false;
     /// What the last launch's scan found, for the status file: its mod
     /// folder's ID (zero before the first launch), its loose RomFS files,
     /// whether it has a romfs.bin, in how many parts (zero for one file),

@@ -10,7 +10,7 @@
 #include <switch/types.h>
 
 /// The version of HEN's protocol, in HenStatus::protocol_version.
-#define HEN_PROTOCOL_VERSION 15
+#define HEN_PROTOCOL_VERSION 16
 
 #define HEN_PLUGIN_NAME_SIZE 64
 #define HEN_MAX_PLUGINS 16
@@ -250,6 +250,14 @@ typedef enum {
     /// has this folder, and OutOfMemory after HEN_MAX_GAME_MODULE_FOLDERS
     /// folders. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.
     HenHomebrewCommand_AddGameModules = 28,
+    /// Takes a u64 Switch 2 system applet program ID (04000000000010xx).
+    /// Re-scans /kaihen/contents/<id>/romfs and romfs.bin on the SD card,
+    /// publishes the refreshed RomFS view (or removes it when no mods remain),
+    /// and reclaims retired view space. Returns BadInput for non-applet IDs,
+    /// NotInitialized until LayeredFS is Ready, and KAIHEN_RESULT_PLUGIN_BUSY
+    /// while a game launch is held. A HEN without it answers
+    /// KAIHEN_RESULT_UNKNOWN_COMMAND.
+    HenHomebrewCommand_ReloadTitleView = 29,
     /// Takes HenPluginActionRequest and starts, stops or restarts a plugin.
     /// The reply only says that HEN accepted it: GetPluginActionStatus
     /// follows it. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.

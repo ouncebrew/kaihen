@@ -562,6 +562,20 @@ void HenServer::serveHomebrewCommand(const ReceivedRequest& request, u32 index,
         reply.result = addGameModules(folder, index);
         break;
     }
+    case HenHomebrewCommand_ReloadTitleView: {
+        u64 program_id = 0;
+        if (request.data_size < sizeof(program_id)) {
+            break;
+        }
+        if (reloader_.busy() || ro_reloader_.busy() || launcher_.ownsGate() ||
+            exit_requested_ || game_.holdsLoader()) {
+            reply.result = KAIHEN_RESULT_PLUGIN_BUSY;
+            break;
+        }
+        std::memcpy(&program_id, request.data, sizeof(program_id));
+        reply.result = layeredfs_.reloadSystemTitleView(program_id);
+        break;
+    }
     case HenHomebrewCommand_GetServiceManager:
         // A session of the program's own on the SM proxy, never the master:
         // SM closes a session after a malformed request, and the master

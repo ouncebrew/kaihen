@@ -14,6 +14,7 @@ struct StorageBinding {
     void* storage;
     const MountedView* mount;
     std::uint64_t program_id;
+    std::uint64_t original_size;
 };
 
 constexpr std::size_t MaxStorageBindings = 96;
@@ -24,6 +25,9 @@ constexpr std::size_t MaxStorageBindings = 96;
 // sentinel storage pointer until its mount and owner have been published.
 struct StorageBindingTable {
     std::uint32_t next_slot;
+    // Non-blocking try-lock used by tryBindStorage so concurrent lazy-binds of
+    // a pre-boot applet storage cannot claim two slots for the same pointer.
+    std::uint32_t bind_lock;
     // Totals of successful binds, final releases and opens that found the
     // table full. The resident only increments them.
     std::uint64_t bound_count;
@@ -34,10 +38,10 @@ struct StorageBindingTable {
 
 // A full table leaves the new storage unmodified. It must not fail FS's open.
 std::uint64_t baseApplicationId(std::uint64_t program_id);
-// The ID that names a title's mod folder, /kaihen/contents/<ID>/: the
-// running program ID with its last three hex digits cleared. It starts with
-// 04 for Switch 2 games and Switch 2 Editions, and with 01 for Switch 1
-// games. Zero for a program that is not a game (isApplicationProgramId).
+// The ID that names a title's mod folder, /kaihen/contents/<ID>/: for a game,
+// the running program ID with its last three hex digits cleared (04 for Switch
+// 2 games and Switch 2 Editions, 01 for Switch 1 games); for a Switch 2 system
+// applet (04000000000010xx), its full program ID; zero for anything else.
 std::uint64_t contentsFolderId(std::uint64_t program_id);
 // Whether any view in a published context could serve program_id: its own
 // ID, or the base application ID that a Switch 2 Edition's RomFS opens
@@ -49,7 +53,16 @@ bool hasMountForProgram(const MountedView* mounts, std::size_t mount_count,
                         std::uint64_t program_id);
 bool bindStorage(StorageBindingTable* table, void* storage,
                  std::uint64_t program_id, const MountedView* mount);
+// Non-blocking deduplicating bind for pre-boot storages that multiple workers
+// may observe concurrently on Read/Size. Never spins; returns false on
+// contention or if storage is already bound.
+bool tryBindStorage(StorageBindingTable* table, void* storage,
+                    std::uint64_t program_id, const MountedView* mount);
 const MountedView* lookupStorage(StorageBindingTable* table, void* storage);
+const MountedView* lookupStorageDetails(StorageBindingTable* table,
+                                        void* storage,
+                                        std::uint64_t* out_program_id,
+                                        std::uint64_t* out_original_size);
 bool releaseStorage(StorageBindingTable* table, void* storage);
 
 } // namespace LayeredFs

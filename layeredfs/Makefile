@@ -40,6 +40,7 @@ all: build/codefs-view-test build/codefs-scan-test \
      build/resident-package-test build/tail-image-test \
      build/storage-identity-test \
      build/storage-bindings-test \
+     build/version-arena-test \
      build/handoff-broker-test
 
 build:
@@ -258,8 +259,9 @@ build/overlay-map-test: overlay_map.cpp overlay_map_test.cpp overlay_map.hpp | b
 
 build/resident-adapter-test: overlay_map.cpp resident_adapter.cpp \
                              storage_bindings.cpp resident_adapter_test.cpp \
-                             storage_bindings.hpp overlay_map.hpp \
-                             resident_adapter.hpp resident_entry.hpp \
+                             program_id.hpp storage_bindings.hpp \
+                             overlay_map.hpp resident_adapter.hpp \
+                             resident_entry.hpp \
                              resident_memory_layout.h | build
 	$(CXX) $(CXXFLAGS) overlay_map.cpp resident_adapter.cpp \
 	    storage_bindings.cpp resident_adapter_test.cpp -o $@
@@ -268,7 +270,8 @@ build/resident-adapter-versioned-test: overlay_map.cpp resident_adapter.cpp \
                                        storage_identity.cpp \
                                        resident_adapter_test.cpp \
                                        storage_bindings.cpp \
-                                       storage_bindings.hpp overlay_map.hpp \
+                                       program_id.hpp storage_bindings.hpp \
+                                       overlay_map.hpp \
                                        resident_adapter.hpp resident_entry.hpp \
                                        resident_memory_layout.h \
                                        storage_identity.hpp | build
@@ -299,7 +302,12 @@ build/storage-identity-test: storage_identity.cpp storage_identity_test.cpp \
 
 build/storage-bindings-test: storage_bindings.cpp storage_bindings_test.cpp \
                              storage_bindings.hpp resident_adapter.hpp | build
-	$(CXX) $(CXXFLAGS) storage_bindings.cpp storage_bindings_test.cpp -o $@
+	$(CXX) $(CXXFLAGS) -pthread storage_bindings.cpp \
+	    storage_bindings_test.cpp -o $@
+
+build/version-arena-test: version_arena.cpp version_arena.hpp \
+                          version_arena_test.cpp | build
+	$(CXX) $(CXXFLAGS) version_arena.cpp version_arena_test.cpp -o $@
 
 build/handoff-broker-test: handoff_broker.cpp handoff_broker_test.cpp \
                            handoff_broker.hpp resident_adapter.hpp | build
@@ -332,6 +340,7 @@ test: all
 	./build/tail-image-test
 	./build/storage-identity-test
 	./build/storage-bindings-test
+	./build/version-arena-test
 	./build/handoff-broker-test
 
 # The built-in resident has BUILTIN_CODE_SIZE code pages and is installed by

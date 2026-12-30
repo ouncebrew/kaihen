@@ -36,7 +36,8 @@
 /// - StorageBindingsOffset, CodeFsBindingsOffset, RomfsBindingsOffset: the
 ///   resident's mutable binding tables, each page aligned.
 /// - [VersionStartOffset, HeapExpansion): published views and their overlay
-///   tables, appended in order and reclaimed when all views retire.
+///   tables, managed as a page-aligned extent arena and reclaimed once
+///   unreferenced.
 namespace LayeredFsHeapLayout {
 
 inline constexpr u64 HeapExpansion = LayeredFs::FsHeapExpansion;

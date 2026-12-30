@@ -27,7 +27,17 @@ int main() {
     assert(LayeredFs::contentsFolderId(0x0400f2c0115b6001ull) ==
            0x0400f2c0115b6000ull);
     assert(!LayeredFs::contentsFolderId(0x010000000000100dull));
+    assert(!LayeredFs::contentsFolderId(0x0400000000000000ull));
+    assert(!LayeredFs::contentsFolderId(0x0400000000000036ull));
+    assert(!LayeredFs::contentsFolderId(0x040000000000083aull));
+    assert(LayeredFs::contentsFolderId(0x0400000000001000ull) ==
+           0x0400000000001000ull);
+    assert(LayeredFs::contentsFolderId(0x040000000000100dull) ==
+           0x040000000000100dull);
+    assert(LayeredFs::contentsFolderId(0x040000000000100eull) ==
+           0x040000000000100eull);
     assert(!LayeredFs::baseApplicationId(0x0400000000000000ull));
+    assert(!LayeredFs::baseApplicationId(0x040000000000100eull));
 
     // The open hook's filter and bindStorage share one rule, so an open the
     // filter skips could never have bound.
@@ -138,4 +148,47 @@ int main() {
     assert(concurrent.retired_count == concurrent.bound_count);
     assert(concurrent.full_count == 0);
     assert(concurrent.next_slot <= WorkerCount);
+
+    // Switch 2 system applet exact-ID matching, original_size capture, and
+    // concurrent lazy-bind deduplication on one shared storage object.
+    constexpr std::uint64_t SettingsApplet = 0x040000000000100eull;
+    constexpr std::uint64_t UnmoddedApplet = 0x0400000000001005ull;
+    LayeredFs::MountedView applet_view = {};
+    applet_view.program_id = SettingsApplet;
+    applet_view.view.original_size = 0x1234500ull;
+    const LayeredFs::MountedView applet_published[] = {view_a, applet_view};
+    assert(LayeredFs::hasMountForProgram(applet_published, 2, SettingsApplet));
+    assert(!LayeredFs::hasMountForProgram(applet_published, 2, UnmoddedApplet));
+    assert(!LayeredFs::hasMountForProgram(applet_published, 2,
+                                          0x0400000000001000ull));
+
+    LayeredFs::StorageBindingTable applet_table = {};
+    assert(!LayeredFs::bindStorage(&applet_table, &objects[0], UnmoddedApplet,
+                                   &applet_view));
+    int shared_applet_storage = 0;
+    std::uint32_t wins = 0;
+    for (std::size_t worker = 0; worker < WorkerCount; worker++) {
+        workers[worker] = std::thread([&] {
+            if (LayeredFs::tryBindStorage(&applet_table, &shared_applet_storage,
+                                          SettingsApplet, &applet_view)) {
+                __atomic_fetch_add(&wins, 1, __ATOMIC_RELAXED);
+            }
+        });
+    }
+    for (std::thread& worker : workers)
+        worker.join();
+    assert(wins == 1);
+    assert(applet_table.bound_count == 1);
+    assert(applet_table.next_slot == 1);
+    std::uint64_t bound_pid = 0;
+    std::uint64_t bound_orig_size = 0;
+    assert(LayeredFs::lookupStorageDetails(&applet_table, &shared_applet_storage,
+                                           &bound_pid, &bound_orig_size) ==
+           &applet_view);
+    assert(bound_pid == SettingsApplet);
+    assert(bound_orig_size == 0x1234500ull);
+    assert(LayeredFs::releaseStorage(&applet_table, &shared_applet_storage));
+    assert(!LayeredFs::lookupStorageDetails(&applet_table,
+                                            &shared_applet_storage,
+                                            &bound_pid, &bound_orig_size));
 }

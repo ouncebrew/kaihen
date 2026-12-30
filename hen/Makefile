@@ -17,7 +17,7 @@ OBJECTS += $(OUT)/fs_image.o $(OUT)/fs_plan.o $(OUT)/fs_sd_capture.o \
            $(OUT)/tail_image.o $(OUT)/resident_package.o \
            $(OUT)/stage_tail.o $(OUT)/install_hooks.o \
            $(OUT)/layeredfs_images.o $(OUT)/sd_tree_scan.o \
-           $(OUT)/storage_bindings.o \
+           $(OUT)/storage_bindings.o $(OUT)/version_arena.o \
            $(OUT)/romfs_compose.o $(OUT)/romfs_list.o $(OUT)/romfs_image.o \
            $(OUT)/overlay_map.o \
            $(OUT)/resident_adapter.o $(OUT)/resident_image.o \
