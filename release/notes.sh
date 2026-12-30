@@ -50,11 +50,10 @@ kaiHEN-$version.zip layout:
 - \`sdcard/\`: copy its contents to the SD card's root. The acquisition tool copies this folder for you.
   - \`hbmenu.nro\`
   - \`kaihen/bin/ro/main\` (RO, which the acquisition tool also reads itself), \`kaihen/bin/hen/main\` (kaiHEN) and \`kaihen/bin/game/main\` (nx-hbloader)
-  - \`kaihen/bootstrap.bin\`: the native bootstrap, for loaders that read it from the card (Civ-Autoloader).
+  - \`kaihen/bin/bootstrap.bin\`: the native bootstrap, the single bootstrap file in the zip. On the card this is \`/kaihen/bin/bootstrap.bin\`, the single specified bootstrap path (read by card loaders such as Civ-Autoloader).
   - \`kaihen/lib/\`: the shared libraries of dynamically linked programs: \`libounce.so.1\`, \`libstdc++.so.6\`, Vulkan (\`libouncevk.so.1\`), OpenGL (\`libouncevk-gl.so.1\`), and \`libvulkan.so.1\`, \`libEGL.so.1\`, \`libGLESv2.so.2\` and \`libGL.so.1\` for programs that load those names. nx-hbloader looks for a program's libraries in the program's folder and then in \`sdmc:/kaihen/lib\`.
   - \`kaihen/system.json\`: the libraries of \`kaihen/lib\` with their versions and SHA-256
   - \`switch/ounceshell/ounceshell.nro\`: OunceShell, in the folder that holds its settings. Releases up to 20261127 had it at \`switch/ounceshell.nro\`; the acquisition tool deletes that file.
-- \`bootstrap.bin\`: the same bootstrap; the acquisition tool reads it itself.
 - \`licenses/\`: the licenses of everything above
 
 Built with \`docker build --build-arg RELEASE=1 --output out .\` at this tag, in ounce-devkit's image with $devkit from the [ounce] repository.

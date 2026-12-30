@@ -31,7 +31,8 @@ $(COMPONENTS):
 #   kaihen/bin/game/main   nx-hbloader, at the commit the Dockerfile pins, with
 #                          release/patches/hbloader-*.patch applied (fetched and
 #                          built once, into build/release/nx-hbloader)
-#   kaihen/bootstrap.bin   the native bootstrap, which Civ-Autoloader reads
+#   kaihen/bin/bootstrap.bin  the native bootstrap on the card, for card-based loaders
+#                          (Civ-Autoloader); the single specified SD bootstrap path
 # and, from the kaiHEN release zip BASE_ZIP (downloaded once from BASE_URL into
 # build/release/, or a local file: make sdout BASE_ZIP=path/to/kaiHEN.zip):
 #   hbmenu.nro, switch/ounceshell/ounceshell.nro
@@ -76,7 +77,7 @@ sdout: all $(HBLOADER_MAIN) $(BASE_ZIP)
 	cp attach/build/subsdk $(SDOUT)/kaihen/bin/attach/subsdk
 	cp creport/build/rtld $(SDOUT)/kaihen/bin/creport/rtld
 	cp $(HBLOADER_MAIN) $(SDOUT)/kaihen/bin/game/main
-	cp bootstrap/build/bootstrap.bin $(SDOUT)/kaihen/bootstrap.bin
+	cp bootstrap/build/bootstrap.bin $(SDOUT)/kaihen/bin/bootstrap.bin
 	rm -rf $(BASE_DIR)
 
 # LayeredFS is built by HEN's Makefile (its resident images), so it is not one

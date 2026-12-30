@@ -99,10 +99,11 @@ nx-hbmenu (`sdcard/hbmenu.nro`), RO, kaiHEN and nx-hbloader
 (`sdcard/switch/ounceshell/ounceshell.nro`, a file manager with an FTP server), and the
 shared libraries of dynamically linked programs from the devkit's packages
 (`sdcard/kaihen/lib/`), all built at the commits that the Dockerfile names.
-The acquisition tool also reads RO from there during startup. It reads
-`bootstrap.bin` itself; `sdcard/kaihen/bootstrap.bin` is the same file, for
-loaders that start kaiHEN from the card (Civ-Autoloader). `licenses/` has the
-licenses of everything in the zip.
+The acquisition tool also reads RO from there during startup. The bootstrap is
+shipped only as `sdcard/kaihen/bin/bootstrap.bin`, which is the single specified
+bootstrap path on the SD card (`/kaihen/bin/bootstrap.bin`, read by card loaders
+such as Civ-Autoloader) and the single bootstrap file in the zip. `licenses/` has
+the licenses of everything in the zip.
 
 The host tests, `sh hen/test.sh` and `sh ro/test.sh`,
 build with the host compiler and read libounce's headers from
