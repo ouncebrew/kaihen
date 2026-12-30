@@ -265,6 +265,22 @@ NX_INLINE Result henGetFilesystemProcess(Service* s, Handle* out) {
     );
 }
 
+/// Reads FS's memory through HEN's retained FS memory channel.
+/// The range fits one FS memory region and is at most
+/// HEN_FILESYSTEM_READ_MAX bytes. Protocol version 16.
+NX_INLINE Result henReadFilesystemMemory(Service* s, u64 address, void* out,
+                                         size_t size) {
+    if (!out || !size || size > HEN_FILESYSTEM_READ_MAX)
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+
+    const HenFilesystemMemoryRange range = {address, size};
+    return serviceDispatchIn(s, HenHomebrewCommand_ReadFilesystemMemory, range,
+        .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out |
+                         SfBufferAttr_HipcMapTransferAllowsNonSecure},
+        .buffers = {{out, size}},
+    );
+}
+
 /// Gets a borrowed FS-identity SM session by COPY. The caller owns its
 /// kernel handle but must not send SM Initialize or Close on this session.
 NX_INLINE Result henGetServiceManager(Service* s, Handle* out) {

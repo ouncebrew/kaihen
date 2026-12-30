@@ -95,6 +95,9 @@ class LayeredFsController {
     HenLayeredFsStatus status() const;
     /// The reply of GetApplicationLaunchStatus.
     HenApplicationLaunchStatus launchStatus() const;
+    /// Marks the FS memory channel unsafe after a failed pointer restore, so
+    /// LayeredFS and game arming stop until a restart.
+    void reportChannelFailure(Result result);
 
     /// Deletes the installation and closes its RO session. HEN calls it
     /// before it closes the FS root and SM session that they came from.

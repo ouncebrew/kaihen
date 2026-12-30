@@ -167,8 +167,7 @@ Result LayeredFsController::publishModuleFolders(u64 binding_table) {
     const Result restore = channel.restore();
     if (R_FAILED(restore)) {
         // FS's own pointer is not back in place.
-        status_.phase = HenLayeredFsPhase_Unsafe;
-        writeStatusFile();
+        reportChannelFailure(restore);
         return restore;
     }
     return result;
@@ -257,6 +256,12 @@ HenLayeredFsStatus LayeredFsController::status() const {
 
 HenApplicationLaunchStatus LayeredFsController::launchStatus() const {
     return application_hook_.status();
+}
+
+void LayeredFsController::reportChannelFailure(Result result) {
+    status_.phase = HenLayeredFsPhase_Unsafe;
+    status_.result = result;
+    writeStatusFile();
 }
 
 /// Prepares a held application's view and starts the application. PM holds
