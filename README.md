@@ -72,8 +72,8 @@ make sdout [BASE_ZIP=path/to/kaiHEN.zip]
 ```
 
 writes `sdout/`, everything a console needs laid out as the SD card's root:
-kaiHEN's own binaries and nx-hbloader built here, and nx-hbmenu, OunceShell, the
-shared libraries (`kaihen/lib/`), `kaihen/system.json` and the licenses
+kaiHEN's own binaries and nx-hbloader built here, and nx-hbmenu, OunceShell,
+hpak, the shared libraries (`kaihen/lib/`), `kaihen/system.json` and the licenses
 (`kaihen/licenses/`) from a kaiHEN release zip, downloaded once from `BASE_URL`
 (release `BASE_VERSION`) unless `BASE_ZIP` names a local one.
 
@@ -90,15 +90,20 @@ writes `out/ro/main`, `out/hen/main`, `out/attach/subsdk`,
 docker build --build-arg RELEASE=1 --output out .
 ```
 
-writes the release, `out/kaiHEN.zip`. Its `sdcard/` folder is the SD card:
+writes the release, `out/kaiHEN.zip`. The release workflow
+(`.github/workflows/release.yaml`) does this for every version tag and attaches
+the zip to that tag's release, also when the release was created on GitHub's
+page. It builds pull requests and `main` too, as a test build to download from
+the run. The zip's `sdcard/` folder is the SD card:
 nx-hbmenu (`sdcard/hbmenu.nro`), RO, kaiHEN and nx-hbloader
 (`sdcard/kaihen/bin/ro/main`, `sdcard/kaihen/bin/hen/main`,
 `sdcard/kaihen/bin/game/main`), the attach module
 (`sdcard/kaihen/bin/attach/subsdk`), the creport replacement
 (`sdcard/kaihen/bin/creport/rtld`), OunceShell
-(`sdcard/switch/ounceshell/ounceshell.nro`, a file manager with an FTP server), and the
-shared libraries of dynamically linked programs from the devkit's packages
-(`sdcard/kaihen/lib/`), all built at the commits that the Dockerfile names.
+(`sdcard/switch/ounceshell/ounceshell.nro`, a file manager with an FTP server),
+hpak (`sdcard/switch/hpak.nro`), and the shared libraries of dynamically linked
+programs from the devkit's packages (`sdcard/kaihen/lib/`), all at the commits
+and versions that the Dockerfile names.
 The acquisition tool also reads RO from there during startup. It reads
 `bootstrap.bin` itself; `sdcard/kaihen/bootstrap.bin` is the same file, for
 loaders that start kaiHEN from the card (Civ-Autoloader). `licenses/` has the

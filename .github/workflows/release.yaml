@@ -5,16 +5,25 @@
 # version; the annotated tag's message begins the release notes, and
 # release/notes.sh adds the layout, sources and SHA-256:
 #   git tag -a 1.0.0 && git push origin 1.0.0
-# Running the workflow by hand builds them without publishing them.
+# A release created on GitHub's page pushes its tag too: it keeps its own notes, and gets the
+# files built here a few minutes later. Don't attach a zip by hand.
+# Pull requests, main, and running the workflow by hand build them without publishing them.
 name: Release
 
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# A newer push replaces the test build before it; a release is always finished.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   release:
@@ -33,11 +42,11 @@ jobs:
           docker run --rm ounce-devkit dkp-pacman -Q libounce ouncevk libkaihen > devkit-packages.txt
           cat devkit-packages.txt
 
-      # A test build by hand has the version "dev".
+      # A test build has the version "dev".
       - name: Build kaiHEN.zip
         run: |
           version="$GITHUB_REF_NAME"
-          if [ "$GITHUB_EVENT_NAME" != push ]; then
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
               version=dev
           fi
           docker build --build-arg RELEASE=1 --build-arg DEVKIT_IMAGE=ounce-devkit \
@@ -53,7 +62,7 @@ jobs:
           (cd package && for package in *.pkg.tar.zst; do sha256sum "$package" > "$package.sha256"; done)
 
       - name: Keep the test build
-        if: github.event_name == 'workflow_dispatch'
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
           name: kaiHEN
@@ -63,7 +72,7 @@ jobs:
 
       # actions/checkout does not keep an annotated tag's message.
       - name: Publish
-        if: github.event_name == 'push'
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -71,6 +80,10 @@ jobs:
           git fetch --depth=1 --force origin "+refs/tags/$version:refs/tags/$version"
           zip="kaiHEN-$version.zip"
           cp out/kaiHEN.zip "$zip"
-          sh release/notes.sh "$version" "$zip" devkit-packages.txt > notes.md
-          gh release create "$version" --title "kaiHEN $version" --notes-file notes.md \
-              "$zip" package/libkaihen-*.pkg.tar.zst package/libkaihen-*.pkg.tar.zst.sha256
+          set -- "$zip" package/libkaihen-*.pkg.tar.zst package/libkaihen-*.pkg.tar.zst.sha256
+          if gh release view "$version" > /dev/null 2>&1; then
+              gh release upload "$version" --clobber "$@"
+          else
+              sh release/notes.sh "$version" "$zip" devkit-packages.txt > notes.md
+              gh release create "$version" --title "kaiHEN $version" --notes-file notes.md "$@"
+          fi

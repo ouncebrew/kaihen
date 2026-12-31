@@ -34,7 +34,7 @@ $(COMPONENTS):
 #   kaihen/bootstrap.bin   the native bootstrap, which Civ-Autoloader reads
 # and, from the kaiHEN release zip BASE_ZIP (downloaded once from BASE_URL into
 # build/release/, or a local file: make sdout BASE_ZIP=path/to/kaiHEN.zip):
-#   hbmenu.nro, switch/ounceshell/ounceshell.nro
+#   hbmenu.nro, switch/ounceshell/ounceshell.nro, switch/hpak.nro
 #   kaihen/lib/            the shared libraries of dynamically linked programs
 #   kaihen/system.json     those libraries, with their versions and SHA-256
 #   kaihen/licenses/       the zip's licenses/
@@ -45,10 +45,16 @@ SDOUT ?= sdout
 HBLOADER_URL ?= $(shell sed -n 's/^ARG HBLOADER_URL=//p' Dockerfile)
 HBLOADER_COMMIT ?= $(shell sed -n 's/^ARG HBLOADER_COMMIT=//p' Dockerfile)
 HBLOADER_MAIN := build/release/nx-hbloader/build/clean/main
-BASE_VERSION ?= 20261201.1
-BASE_URL ?= https://github.com/ouncebrew/kaihen/releases/download/$(BASE_VERSION)/kaiHEN-$(BASE_VERSION).zip
+# The last release: raise it after each one.
+BASE_VERSION ?= 1.0.0
+BASE_RELEASE := https://github.com/ouncebrew/kaihen/releases/download/$(BASE_VERSION)
+# The first of these that is there: the release workflow's name, or the one 1.0.0's zip got by hand.
+BASE_URL ?= $(BASE_RELEASE)/kaiHEN-$(BASE_VERSION).zip $(BASE_RELEASE)/kaihen_$(subst .,_,$(BASE_VERSION)).zip
 BASE_ZIP ?= build/release/kaiHEN-$(BASE_VERSION).zip
 BASE_DIR := build/release/base
+# The version in creport's reports.
+VERSION ?= $(BASE_VERSION)
+export VERSION
 
 # hbloader is rebuilt when one of kaiHEN's patches to it changes (release/Makefile).
 $(HBLOADER_MAIN): $(wildcard release/patches/hbloader-*.patch) | libkaihen
@@ -57,8 +63,9 @@ $(HBLOADER_MAIN): $(wildcard release/patches/hbloader-*.patch) | libkaihen
 
 build/release/kaiHEN-%.zip:
 	mkdir -p $(dir $@)
-	curl -fL --retry 3 -o $@.part $(BASE_URL)
-	mv $@.part $@
+	for url in $(BASE_URL); do \
+	    curl -fL --retry 3 -o $@.part "$$url" && exec mv $@.part $@; \
+	done; exit 1
 
 sdout: all $(HBLOADER_MAIN) $(BASE_ZIP)
 	rm -rf $(SDOUT) $(BASE_DIR)
