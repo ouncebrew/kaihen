@@ -48,7 +48,6 @@ enum PluginOutcome : u32 {
     PluginOutcome_MoveFailed,      ///< Not started: <name>.nso could not be moved into its folder.
     PluginOutcome_BadExecutable,   ///< Not started: <name>.nso is incomplete or not an NSO.
     PluginOutcome_LaunchRefused,   ///< Not started: PM could not create its process.
-    PluginOutcome_MulticoreUnavailable, ///< Not started: requires HEN's LayeredFS handoff broker.
 };
 
 struct LaunchState {
@@ -352,17 +351,20 @@ static void _launchHandOffToPlugin(LaunchState* args, Handle plugin_handle) {
     Handle control_session = INVALID_HANDLE;
     Handle sm_session = INVALID_HANDLE;
     Handle fs_root = INVALID_HANDLE;
+    Handle plugin_hen = INVALID_HANDLE;
     Service hen = {};
 
     serviceCreate(&hen, args->hen_session);
     args->result = henCreateServiceManagerSession(&hen, &sm_session);
     if (R_SUCCEEDED(args->result))
         args->result = henCloneFilesystemRoot(&hen, &fs_root);
+    if (R_SUCCEEDED(args->result))
+        args->result = henCreatePluginSession(&hen, &plugin_hen);
     
     if (R_SUCCEEDED(args->result)) {
         Service service = {};
         serviceCreate(&service, plugin_handle);
-        args->result = pluginAdoptHandles(&service, sm_session, fs_root,
+        args->result = pluginAdoptHandles(&service, sm_session, fs_root, plugin_hen,
                                           &release_write, &ready_read,
                                           &control_session);
     }
@@ -373,6 +375,9 @@ static void _launchHandOffToPlugin(LaunchState* args, Handle plugin_handle) {
     
     if (fs_root != INVALID_HANDLE)
         svcCloseHandle(fs_root);
+
+    if (plugin_hen != INVALID_HANDLE)
+        svcCloseHandle(plugin_hen);
     
     svcCloseHandle(plugin_handle);
     if (R_FAILED(args->result))
@@ -656,8 +661,6 @@ static const char* _launchPluginOutcomeText(PluginOutcome outcome) {
     case PluginOutcome_MoveFailed:      return "not started: its .nso could not be moved into its folder";
     case PluginOutcome_BadExecutable:   return "not started: <name>.nso is incomplete or not an NSO";
     case PluginOutcome_LaunchRefused:   return "not started: the system could not load it";
-    case PluginOutcome_MulticoreUnavailable:
-        return "not started: multi-core plugins require LayeredFS on a supported FS build";
     }
     return "unknown";
 }
@@ -738,13 +741,6 @@ static void _launchPlugins(LaunchState* args, ounce::CompilerTlsScope& tls,
     for (u32 index = 0; index < count; index++) {
         if (plugins[index].state != ounce::PluginFolderState_Start)
             break;
-        if (plugins[index].multicore) {
-            args->result = KAIHEN_RESULT_MULTICORE_UNAVAILABLE;
-            _launchRecordPlugin(args, plugins[index].name,
-                                PluginOutcome_MulticoreUnavailable);
-            args->result = 0;
-            continue;
-        }
         _launchPlugin(args, tls, policy, plugins[index].name);
         if (R_FAILED(args->result))
             break;
@@ -800,7 +796,8 @@ static void _launchRun(LaunchState* args, ounce::CompilerTlsScope& tls) {
     if (R_FAILED(args->result) && hen_starts_plugins) {
         // RO or game arming did not start, so HEN, which starts the plugins
         // from game arming, never will: they start here, as before, so that a
-        // failed step never leaves the console without its plugins.
+        // failed step never leaves the console without its plugins. They get
+        // one core then: all cores need LayeredFS.
         const Result startup_result = args->result;
         const BootstrapOperation startup_stage = args->stage;
         args->result = 0;

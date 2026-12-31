@@ -26,7 +26,7 @@ $(OUT)/%.o: ../common/%.cpp | $(OUT)
 	$(PREFIX)g++ $(CXXFLAGS) -c $< -o $@
 
 $(OUT)/bootstrap.elf: $(OBJECTS) bootstrap.ld $(LIBOUNCE)/lib/libounce_core.a
-	$(PREFIX)g++ -nostdlib -Wl,--gc-sections,-T,bootstrap.ld,-Map,$(OUT)/bootstrap.map \
+	$(PREFIX)g++ -nostdlib -Wl,--gc-sections,-z,max-page-size=0x1000,-T,bootstrap.ld,-Map,$(OUT)/bootstrap.map \
 	    $(OBJECTS) $(LIBOUNCE)/lib/libounce_core.a -lc -o $@
 
 $(OUT)/bootstrap.bin: $(OUT)/bootstrap.elf

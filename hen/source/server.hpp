@@ -22,6 +22,7 @@
 #include "sm_proxy.hpp"
 #include "layeredfs_controller.hpp"
 #include "plugin_launcher.hpp"
+#include "plugin_sessions.hpp"
 #include "hen_reloader.hpp"
 #include "ro_reloader.hpp"
 #include "config.hpp"
@@ -56,6 +57,7 @@ class HenServer {
     enum class SessionKind {
         Control,  ///< A session on mig:usr.
         Homebrew, ///< A session from CreateHomebrewSession.
+        Plugin,   ///< A plugin's session with HEN, which opens other plugins.
     };
 
     struct SessionRef {
@@ -66,8 +68,8 @@ class HenServer {
     /// The sessions that the loop waits on, and the port before them while
     /// HEN has it.
     struct WaitList {
-        Handle handles[1 + 2 * MaxSessions];
-        SessionRef sessions[1 + 2 * MaxSessions]; ///< sessions[i] for handles[i], except the port.
+        Handle handles[1 + 2 * MaxSessions + PluginSessions::Count];
+        SessionRef sessions[1 + 2 * MaxSessions + PluginSessions::Count]; ///< sessions[i] for handles[i], except the port.
         s32 count;
         s32 port_index; ///< -1 once the port is released.
     };
@@ -153,6 +155,9 @@ class HenServer {
     Result getFilesystemProcess(Handle* out_process);
     Result openPlugin(const HenPluginName& name, Handle* out_session);
     void removePlugin(u32 index);
+    Result addGameModules(const HenGameModuleFolder& folder, u32 session);
+    void removeGameModules(u32 session);
+    void publishGameModules();
     void removeExitedPlugins();
 
     // Plugin actions
@@ -201,6 +206,9 @@ class HenServer {
     void findReloadPlugins();
     Result listReloadPlugins();
     void stepReloadPlugins();
+    struct QueuedPlugin;
+    u32 dropEndedPlugins(QueuedPlugin* out_names);
+    void restartPlugins();
 
     // The plugins that start at boot, when the bootstrap left them to HEN
     // (TakeBootPlugins). The reload's list and steps start them; their
@@ -221,8 +229,18 @@ class HenServer {
     Handle sessions_[MaxSessions] = {};
     Handle homebrew_sessions_[MaxSessions] = {};
     Handle homebrew_processes_[MaxSessions] = {};
+    /// The plugins' sessions with HEN. The launcher's thread opens them.
+    PluginSessions plugin_sessions_;
     PluginRecord plugins_[HEN_MAX_PLUGINS] = {};
     u32 plugin_count_ = 0;
+    /// The folders whose modules games get, each until its homebrew session
+    /// closes.
+    struct GameModules {
+        HenGameModuleFolder folder;
+        u32 session; ///< Its index in homebrew_sessions_.
+    };
+    GameModules game_modules_[HEN_MAX_GAME_MODULE_FOLDERS] = {};
+    u32 game_module_count_ = 0;
     /// The program ID that the plugins were last told (0 for the Home Menu),
     /// or PublishUnknown, which makes the next step tell every plugin.
     static constexpr u64 PublishUnknown = ~static_cast<u64>(0);
@@ -272,7 +290,6 @@ class HenServer {
     bool takeover_clean_ = false;
     struct QueuedPlugin {
         HenPluginName name = {};
-        bool multicore = false;
     };
     /// The plugins to start after a reload or at boot, or null.
     QueuedPlugin* reload_plugins_ = nullptr;
@@ -282,11 +299,13 @@ class HenServer {
     u32 reload_plugin_next_ = 0;
     u32 reload_plugin_attempts_ = 0;
     bool reload_plugin_starting_ = false;
+    /// reload_plugins_ holds the plugins that a failed reload stopped.
+    bool restarting_plugins_ = false;
     /// The bootstrap left the boot plugins to HEN; they are listed once startup
     /// is over, and reload_plugins_ then holds them (boot_plugins_listed_).
     bool boot_plugins_taken_ = false;
     bool boot_plugins_listed_ = false;
-    /// How long boot waits for LayeredFS before starting a multi-core plugin.
+    /// How long boot waits for LayeredFS before starting the plugins.
     u64 boot_layeredfs_deadline_ = 0;
     /// plugin-status.txt's text, built as the plugins are started.
     char* boot_status_ = nullptr;

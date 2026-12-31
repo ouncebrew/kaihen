@@ -20,8 +20,7 @@
 // process handle on an ldr:ro session that stays open while the game runs
 // (KaihenRoCommand_AttachProcess), so that plugins find the game through
 // RO's GetApplicationProcess. The session is not the game's NRO context: the
-// game can still use nn::ro. Then it starts counting the game's frame rate
-// (fps.c).
+// game can still use nn::ro.
 //
 // A process can hold one connection to the sm: port at a time, and the
 // game's SDK holds it, so the module asks SM through the SDK, whose
@@ -32,7 +31,6 @@
 #include <switch/sf/service.h>
 #include <switch/kernel/svc.h>
 #include <kaihen/protocol.h>
-#include "fps.h"
 
 /// rtld keeps its record of this module here; MOD0 points at it.
 __attribute__((visibility("hidden"), aligned(16))) u8 kaihenModuleObject[0x400];
@@ -81,5 +79,4 @@ static void attach(void) {
 /// game's main.
 __attribute__((visibility("hidden"))) void kaihenAttachInit(void) {
     attach();
-    kaihenFpsInit();
 }

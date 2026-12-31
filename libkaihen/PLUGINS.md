@@ -95,8 +95,7 @@ starts the plugin. `toolbox.json` is optional:
 ```json
 {
     "requires_reboot": false,
-    "load_priority": 50,
-    "multicore": false
+    "load_priority": 50
 }
 ```
 
@@ -105,22 +104,33 @@ starts the plugin. `toolbox.json` is optional:
   start in name order, ignoring case.
 - `requires_reboot`: marks a static module for tools that manage
   sysmodules. kaiHEN does not use it.
-- `multicore`: when `true`, HEN launches the plugin as the System Pool
-  `bsdsocket` program (`0400000000000012`) instead of HEN's single-core
-  program, giving it access to all 8 CPU cores (`0..7`), `svcCreateSharedMemory`
-  (`0x50`), and `svcMapTransferMemory` (`0x51`) while keeping the same SM proxy,
-  FS root, `PluginService`, and exit lifecycle. Because `0400000000000012`
-  cannot register `mig:usr`, HEN delivers the handoff session through a
-  one-slot broker hooked into FS by LayeredFS; if LayeredFS is disabled or the
-  FS image has no broker hook, the start fails with
-  `KAIHEN_RESULT_MULTICORE_UNAVAILABLE` rather than falling back to single-core.
-  Multi-core plugins start on an 8 KiB main thread stack, so plugins with
-  larger stack usage should call `pluginRunWithStack()` from `main()` (which is
-  a direct call when the stack is already large enough).
+- `donor`: the title the plugin runs under, by its System Modules name (for
+  example `usb.gen2`, `nvservices` or `pcie`; the names are in
+  `common/plugin_toolbox.hpp`) or by a 16-digit program ID. The title's signed
+  policy decides what the plugin may map, such as the MMIO ranges that a fuse
+  read needs. This needs LayeredFS: without it, the plugin starts on one core
+  under HEN's program, as a plugin does without the handoff broker. A value that
+  names no title, or HEN's own program, is ignored. When `donor` is not set, the
+  plugin runs under the bsdsocket program described below.
 
 Missing keys, and keys with the wrong type, keep the defaults shown above. A
 file that is not a single JSON object, or is larger than 1 KiB, uses all
 defaults. (An `auto_start` key, read by earlier builds, is ignored.)
+
+Every plugin may use all 8 CPU cores (`0..7`). There is no setting for it: a
+plugin decides by the cores that it gives its threads, and one that names none
+stays on the default core. Unless `donor` names a title, HEN starts it as the System Pool `bsdsocket` program
+(`0400000000000012`), which also allows `svcCreateSharedMemory` (`0x50`) and
+`svcMapTransferMemory` (`0x51`). Two things to know:
+
+- The main thread's stack is 8 KiB. A plugin that needs more calls
+  `pluginRunWithStack()` first thing in `main()`.
+- That program cannot register `mig:usr`, so HEN hands the plugin its sessions
+  through a broker that LayeredFS adds to FS, which needs this libkaihen. A
+  plugin built with an older one exits without taking them, and HEN then starts
+  it again as before, on one core. The same goes for every plugin when
+  LayeredFS is off or does not know the FS build. `svcGetInfo` with
+  `InfoType_CoreMask` tells a plugin which cores it has.
 
 `flags/manual.flag` (an empty file; its contents are not read) keeps a plugin
 from starting at boot and on a HEN reload; it can still be started with
@@ -128,6 +138,9 @@ from starting at boot and on a HEN reload; it can still be started with
 updating a plugin, which may replace `toolbox.json`, keeps it. Tools that
 switch "start at boot" on and off (sysmodule managers) create or delete this
 file and leave `toolbox.json` alone.
+
+A plugin can also have the modules of a folder added to games as they start,
+for as long as it runs: `henAddGameModules` (`../attach/README.md`).
 
 Plugins with `flags/manual.flag`, folders without a matching
 `.nso`, and `.nso` files that are truncated or not NSOs are listed as not
@@ -189,13 +202,19 @@ plugin, HEN asks `pm:dmnt` whether each listed process still exists and stops
 listing the ones that have exited. It also stops listing a plugin whose
 control session is closed when it is opened.
 
+The handoff request has three copy handles: the SM session, the FS root and
+a session with HEN, which HEN opens for each plugin it starts. HEN serves the
+server ends from 16 slots, so a start fails when none is free. The plugin reads
+its session with `pluginRuntimeHen()`. Runtime version 3 added this handle. A
+version 2 runtime rejects the request, so plugins built against it must be
+built again.
+
 The handoff reply always has three handles: the release event, the ready
 event and the control session's client end, which is `INVALID_HANDLE` for a
 plugin without a service (the kernel passes it through unchanged). Its data
 is the runtime version, `PluginRuntimeVersion` in `source/plugin_startup.h`. The
 first runtime sent a 0/1 "publishes a service" flag in that word and a third
-handle only for 1; the bootstrap still accepts that reply, so plugins built
-with the earlier devkit keep working.
+handle only for 1; the bootstrap still accepts that reply.
 
 `pluginServiceStart` runs a scalar CMIF command server on that session. A
 control thread answers HEN's session requests and never runs plugin code, so
@@ -218,6 +237,12 @@ control session for each open; the plugin creates a new session pair and
 returns the client end. Callers do not share one plugin session. HEN closes
 its control-session copy at exit; the plugin owns its server end until
 `pluginRuntimeExit`. These new commands require protocol version 6.
+
+A plugin's session with HEN answers the plugin list (`henGetPluginCount`,
+`henGetPluginName`), `henOpenPlugin` and the status queries. Its other commands
+fail with BadInput, so a plugin cannot run a plugin action, reload HEN or read
+a process handle. To reach a plugin under another donor, a plugin opens it on
+its own session, for example `henOpenPlugin(pluginRuntimeHen(), "mmio-vi2", ...)`.
 
 Plugins link `-lounce_core`, libounce without mimalloc, and keep newlib's
 malloc.

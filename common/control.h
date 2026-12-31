@@ -42,6 +42,7 @@ enum HenControlCommand {
     HenControlCommand_AdoptReloadClient = 18,
     HenControlCommand_GetApplicationLaunchStatus = 25,
     HenControlCommand_TakeBootPlugins = 26,
+    HenControlCommand_CreatePluginSession = 27,
 };
 
 
@@ -149,6 +150,15 @@ NX_INLINE Result henCreateServiceManagerSession(Service* s, Handle* out) {
 /// Get a new clone of HEN's FS root, for a plugin. The caller owns it.
 NX_INLINE Result henCloneFilesystemRoot(Service* s, Handle* out) {
     return serviceDispatch(s, HenControlCommand_CloneFilesystemRoot,
+        .out_handle_attrs = { SfOutHandleAttr_HipcCopy },
+        .out_handles = out,
+    );
+}
+
+/// Get a session with HEN for a plugin, to open other plugins (henOpenPlugin).
+/// The caller owns it.
+NX_INLINE Result henCreatePluginSession(Service* s, Handle* out) {
+    return serviceDispatch(s, HenControlCommand_CreatePluginSession,
         .out_handle_attrs = { SfOutHandleAttr_HipcCopy },
         .out_handles = out,
     );

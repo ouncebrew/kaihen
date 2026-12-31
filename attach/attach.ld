@@ -56,12 +56,14 @@ SECTIONS
     HIDDEN(__eh_frame_hdr_end__ = .);
   } :rodata
   .eh_frame : { KEEP (*(.eh_frame)) } :rodata
-  .note.gnu.build-id : { *(.note.gnu.build-id) } :rodata
+  .note.gnu.build-id : {
+    HIDDEN(__note_build_id_start__ = .);
+    *(.note.gnu.build-id)
+    HIDDEN(__note_build_id_end__ = .);
+  } :rodata
 
   . = ALIGN(0x1000);
-  /* kaihenFps first: the start of the module's read-write region, where
-   * Status Monitor looks for it */
-  .data : { KEEP (*(.data.kaihen_fps)) *(.data .data.*) } :data
+  .data : { *(.data .data.*) } :data
   .data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) } :data
   .got : { *(.got.plt) *(.got) } :data
   .dynamic : {

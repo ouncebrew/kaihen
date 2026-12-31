@@ -3,9 +3,9 @@
 kaiHEN's attach module, `build/subsdk`. The release installs it as
 `sdmc:/kaihen/bin/attach/subsdk`, and LayeredFS adds it to the code of every
 64-bit game, Switch 2 or Switch 1, as one more `subsdk` while
-`[modules] attach` is on (`../hen/README.md`). It is on by default: Status
-Monitor's frame rate and plugins that reach the running game, such as a cheat
-engine, need it; `attach = 0` turns it off for every game or for one.
+`[modules] attach` is on (`../hen/README.md`). It is on by default: plugins
+that reach the running game, such as a cheat engine, need it; `attach = 0`
+turns it off for every game or for one.
 
 rtld runs the module's initializer before the game's `main`. It opens
 `ldr:ro` and sends `KaihenRoCommand_AttachProcess` with the game's process
@@ -29,51 +29,51 @@ The module is linked as a shared object without startup files
 
 ## Core load
 
-The module does not measure the game's cores. A plugin with
-`"multicore": true` in its `toolbox.json` runs on cores 0-7
+The module does not measure the game's cores. A plugin may run on cores 0-7
 (`../libkaihen/PLUGINS.md`) and reads each core's idle ticks itself.
 
-## Frame rate
+## Plugins' modules for games
 
-The module also counts the game's frame rate (`source/fps.c`). The release
-installs the same file as `subsdk_fps` beside `subsdk`, so that a tool that
-copies its own module over `subsdk` can put this one back.
+A plugin can have modules added to games. It opens a HEN session and sends
+`HenHomebrewCommand_AddGameModules` (`henAddGameModules` in `kaihen.h`) with a
+folder on the SD card, such as `/SaltySD`. While that session is open, every
+game that gets kaiHEN's module also gets, in the subsdk slots after it and in
+this order:
 
-The watchers keep x18 (the platform's register) and every argument register as
-they came, and tail-call the real function.
+```
+<folder>/
+├── core.nso
+├── plugins/
+│   ├── *.nso                  every game
+│   └── <program ID>/*.nso     one game
+└── exceptions.txt
+```
 
-At the module's initializer, after rtld bound every module, the game's
-modules are read from their dynamic sections. The first one that defines the
-SDK's window present (`nn::gs::sdk::PresentNativeWindowBuffer`, else
-`nn::vi`'s `LayerNativeWindow::PresentBuffer`), which the graphics driver
-calls once per picture, has every link to it (a `JUMP_SLOT`, `GLOB_DAT` or
-`ABS64` relocation's slot, in a module's read-write data) pointed at a
-watcher that notes the picture and calls the real function. Each window is
-counted apart (up to four); the frame rate is the window that shows the most.
-Only when there are no such links, two fallbacks: the links to
-`nvnBootstrapLoader`, whose present functions are handed out watched, and
-the SDK's own function-pointer variables for those functions. The SDK fills
-the variables only when its graphics starts, so a game that has them gets one
-thread, at the game's lowest priority, that checks them every 50 ms. No other
-game gets a thread. The real functions are the modules' defined symbols; a
-module whose header or tables don't check out is left alone.
+The path is absolute, at most 63 characters, without a slash at its end. Other
+files in the folder are left alone. The files of a folder go by name. `<program ID>` is the game's folder name in
+`/kaihen/contents/`: 16 hex digits, the last three zero. Every part is optional.
 
-The count is published in `kaihenFps`, the first object in the module's data
-(`attach.ld`; `source/fps.h`, `KaihenFps`, magic `HKFPS001`, version 2):
-`status` (linked 0x1, asked 0x2, counting 0x4, no loader 0x8, variable 0x10,
-window present 0x20), `seq` (odd while written), the modules read and links
-changed, `fps` (pictures in the last whole second), `frames`, `last_tick`,
-the last ten frame times in system ticks, and the windows with each one's
-count. Status Monitor finds the block through `ro:dmnt` by its magic, only
-reads it, and shows it as it shows SaltyNX's NX-FPS (no resolutions).
+A line of `exceptions.txt` that starts with a program ID keeps the modules in
+`plugins/` out of that game. With an `X` before the ID, `core.nso` is kept out
+too. The rest of the line is free for a note.
 
-Homebrew runs in hbloader's process instead of a game's, so the module is not
-there. kaiHEN's hbloader keeps a block of the same layout
-(`release/patches/hbloader-frame-counter.patch`, applied to the pinned
-nx-hbloader by `release/Makefile`; status 0x400 when the program counts). Its
-block sits in hbloader's data a little after the start of the region (its
-linker puts `.init_array` and the like first), so a reader searches the start
-of each writable code region when no region begins with the block.
+The session closes when the plugin ends, so stopping the plugin is enough to
+turn its modules off. All of this applies when a game starts; a running game
+keeps its modules. `[modules] attach = 0` turns the modules off as well, for
+every game or for one.
 
-Earlier versions put a core load block (`HKCPULD1`) first and this block 0x100
-after it. A reader that looks for `HKFPS001` itself finds the block in both.
+A module is an NSO linked like kaiHEN's: 64-bit, MOD0 at the start, and a
+`DT_INIT`, if it has one, that sets up its work and returns, because the game's
+`main` waits for it. A game has ten `subsdk` slots for its own modules, its
+mod's, kaiHEN's and the plugins'; those that find none free are left out. A
+file that is not an NSO is left out as well.
+
+At most four folders can be added at a time, each once. A kaiHEN without the command
+answers `KAIHEN_RESULT_UNKNOWN_COMMAND`.
+
+kaiHEN's module does not count the game's frame rate: that is a plugin's
+work.
+
+Homebrew runs in hbloader's process instead of a game's, so no module is
+there. kaiHEN's hbloader keeps a frame rate block for it
+(`release/patches/hbloader-frame-counter.patch`).

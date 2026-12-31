@@ -76,42 +76,86 @@ void testStatusLimits() {
     assert(!ounce::isCompletePluginStatus(text, ounce::MaxStatusPlugins));
 }
 
-void testToolboxMulticore() {
+void testToolbox() {
     ounce::PluginToolbox toolbox;
     const char empty[] = "{}";
     assert(ounce::parsePluginToolbox(empty, sizeof(empty) - 1, &toolbox));
-    assert(!toolbox.requires_reboot && toolbox.load_priority == 50 && !toolbox.multicore);
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 50);
 
-    const char enabled[] = R"({"load_priority": 10, "multicore": true, "requires_reboot": false})";
+    // Unknown keys are skipped, like the byte order mark.
+    const char enabled[] = "\xEF\xBB\xBF{\"load_priority\": 10, \"requires_reboot\": true, "
+                           "\"attach\": true, \"multicore\": false}";
     assert(ounce::parsePluginToolbox(enabled, sizeof(enabled) - 1, &toolbox));
-    assert(!toolbox.requires_reboot && toolbox.load_priority == 10 && toolbox.multicore);
-
-    const char disabled[] = R"({"multicore": false})";
-    assert(ounce::parsePluginToolbox(disabled, sizeof(disabled) - 1, &toolbox));
-    assert(!toolbox.multicore);
+    assert(toolbox.requires_reboot && toolbox.load_priority == 10);
 
     // Wrong types keep defaults.
-    const char wrong_type[] = R"({"multicore": 1, "load_priority": 25})";
+    const char wrong_type[] = R"({"requires_reboot": 1, "load_priority": 25})";
     assert(ounce::parsePluginToolbox(wrong_type, sizeof(wrong_type) - 1, &toolbox));
-    assert(!toolbox.multicore && toolbox.load_priority == 25);
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 25);
 
-    const char wrong_string[] = R"({"multicore": "true"})";
+    const char wrong_string[] = R"({"requires_reboot": "true"})";
     assert(ounce::parsePluginToolbox(wrong_string, sizeof(wrong_string) - 1, &toolbox));
-    assert(!toolbox.multicore);
+    assert(!toolbox.requires_reboot);
 
     // Malformed JSON resets everything to defaults.
-    const char malformed[] = R"({"multicore": true)";
+    const char malformed[] = R"({"requires_reboot": true)";
     assert(!ounce::parsePluginToolbox(malformed, sizeof(malformed) - 1, &toolbox));
-    assert(!toolbox.multicore && toolbox.load_priority == 50);
+    assert(!toolbox.requires_reboot && toolbox.load_priority == 50);
+
+    // "donor" names a title by module name or by program ID. Anything else
+    // keeps the default, which is the bsdsocket program.
+    const char donor_name[] = R"({"donor": "usb.gen2"})";
+    assert(ounce::parsePluginToolbox(donor_name, sizeof(donor_name) - 1, &toolbox));
+    assert(toolbox.donor_program == 0x0400000000000006ull);
+
+    const char donor_id[] = R"({"donor": "0400000000000019"})";
+    assert(ounce::parsePluginToolbox(donor_id, sizeof(donor_id) - 1, &toolbox));
+    assert(toolbox.donor_program == 0x0400000000000019ull);
+
+    const char donor_unknown[] = R"({"donor": "no-such-title"})";
+    assert(ounce::parsePluginToolbox(donor_unknown, sizeof(donor_unknown) - 1, &toolbox));
+    assert(toolbox.donor_program == 0);
+
+    const char donor_zero[] = R"({"donor": "0000000000000000"})";
+    assert(ounce::parsePluginToolbox(donor_zero, sizeof(donor_zero) - 1, &toolbox));
+    assert(toolbox.donor_program == 0);
+
+    const char donor_wrong_type[] = R"({"donor": 6})";
+    assert(ounce::parsePluginToolbox(donor_wrong_type, sizeof(donor_wrong_type) - 1, &toolbox));
+    assert(toolbox.donor_program == 0);
+
+    const char donor_absent[] = "{}";
+    assert(ounce::parsePluginToolbox(donor_absent, sizeof(donor_absent) - 1, &toolbox));
+    assert(toolbox.donor_program == 0);
+}
+
+void testGameModuleFolder() {
+    constexpr size_t Size = 64;
+    const auto valid = [](const char* text) {
+        char path[Size];
+        std::memset(path, 'x', sizeof(path));
+        strncpy(path, text, sizeof(path));
+        return ounce::isGameModuleFolder(path);
+    };
+    assert(valid("/SaltySD") && valid("/kaihen/plugins/my.plugin") && valid("/a/..b/.c"));
+    assert(!valid("") && !valid("/") && !valid("SaltySD") && !valid("/SaltySD/"));
+    assert(!valid("/a//b") && !valid("/..") && !valid("/a/../b") && !valid("/./a"));
+    assert(!valid("sdmc:/a") && !valid("/a:b") && !valid("/a\\b") && !valid("/a\nb"));
+    char longest[Size + 1] = "/";
+    std::memset(longest + 1, 'a', Size - 2);
+    assert(valid(longest));
+    longest[Size - 1] = 'a';   // no room for the zero
+    assert(!valid(longest));
 }
 
 } // namespace
 
 int main() {
+    testGameModuleFolder();
     testNso();
     testStatusFile();
     testNames();
     testStatusLimits();
-    testToolboxMulticore();
+    testToolbox();
     return 0;
 }

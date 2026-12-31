@@ -163,8 +163,8 @@ Result pluginServiceStop(PluginService* service);
 /**
  * @brief Runs `entry(context)` on a stack of at least `stack_size` bytes
  *        (or KAIHEN_PLUGIN_DEFAULT_STACK_SIZE when `stack_size` is zero).
- * @details Multi-core plugins ("multicore": true in toolbox.json) start on
- *        the bsdsocket program's 8 KiB main thread stack. Calling this from
+ * @details Plugins start on the 8 KiB main thread stack of the
+ *        bsdsocket program, which gives them all cores. Calling this from
  *        main() runs `entry` directly when the current stack is already large
  *        enough, and otherwise runs it on a dedicated thread with the
  *        requested stack size and the current thread's priority.
@@ -176,6 +176,10 @@ int pluginRunWithStack(int (*entry)(void* context), void* context,
 
 /// Closes the services and the handles from the bootstrap.
 void pluginRuntimeExit(void);
+
+/// HEN's session for this plugin, which opens other plugins with henOpenPlugin.
+/// Null when HEN gave none (a plugin built before it). Borrowed: do not close it.
+Service* pluginRuntimeHen(void);
 
 #ifdef __cplusplus
 }

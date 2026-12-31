@@ -55,23 +55,26 @@ NX_INLINE Result pluginCancelHandoff(Handle fs_root) {
 
 /// The version of the plugin runtime's AdoptHandles reply. A later version
 /// may add data or handles after the current ones, but keeps these.
+/// Version 3 added HEN's plugin session as a third copy handle. A version 2
+/// runtime rejects the request, so its plugins must be built again.
 /// Versions 0 and 1 did not exist as such: the first runtime replied with a
 /// "publishes a service" flag in this word, and sent the third handle only
 /// when the flag was 1.
-constexpr u32 PluginRuntimeVersion = 2;
+constexpr u32 PluginRuntimeVersion = 3;
 
-/// Sends the plugin copies of the SM session and the FS root. The reply has
+/// Sends the plugin copies of the SM session, the FS root and HEN's plugin
+/// session. The reply has
 /// the release event (writable), the ready event (readable) and the client
 /// end of the plugin's control session, which is INVALID_HANDLE when the
 /// plugin does not publish a service. The caller owns the returned handles.
-NX_INLINE Result pluginAdoptHandles(Service* plugin, Handle sm, Handle fs_root,
+NX_INLINE Result pluginAdoptHandles(Service* plugin, Handle sm, Handle fs_root, Handle hen,
                                     Handle* release_event, Handle* ready_event,
                                     Handle* control_session) {
     Handle handles[3] = {INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE};
     u32 runtime_version = 0;
     Result rc = serviceDispatchOut(plugin, PluginStartupCommand_AdoptHandles, runtime_version,
-        .in_num_handles = 2,
-        .in_handles = {sm, fs_root},
+        .in_num_handles = 3,
+        .in_handles = {sm, fs_root, hen},
         .out_handle_attrs = {SfOutHandleAttr_HipcCopy, SfOutHandleAttr_HipcCopy, SfOutHandleAttr_HipcCopy},
         .out_handles = handles,
     );
