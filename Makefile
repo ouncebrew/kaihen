@@ -45,7 +45,7 @@ SDOUT ?= sdout
 HBLOADER_URL ?= $(shell sed -n 's/^ARG HBLOADER_URL=//p' Dockerfile)
 HBLOADER_COMMIT ?= $(shell sed -n 's/^ARG HBLOADER_COMMIT=//p' Dockerfile)
 HBLOADER_MAIN := build/release/nx-hbloader/build/clean/main
-# The last release: raise it after each one.
+# The last release (the release workflow sets it).
 BASE_VERSION ?= 1.0.0
 BASE_RELEASE := https://github.com/ouncebrew/kaihen/releases/download/$(BASE_VERSION)
 # The first of these that is there: the release workflow's name, or the one 1.0.0's zip got by hand.

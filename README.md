@@ -111,7 +111,7 @@ On GitHub: Actions, Release, Run workflow. It builds the branch and drafts the
 release with the zip, libkaihen's package and the notes; look it over, edit the
 notes and publish it. The version is the one typed in, or the next one when left
 empty. Nothing is attached by hand, so a release always has what its commit
-builds. Then raise `BASE_VERSION` in the `Makefile`.
+builds. Once it is published, `BASE_VERSION` in the `Makefile` is set to it.
 
 `gh attestation verify kaiHEN-VERSION.zip --repo ouncebrew/kaihen` checks that a
 zip was built there, and from which commit. Pull requests and `main` are built

@@ -11,6 +11,8 @@
 # So does a release made on GitHub's page, which pushes its tag: it gets the files a few minutes
 # later and keeps its notes. release/notes.sh writes the layout, sources and SHA-256.
 #
+# Once a release is out, BASE_VERSION in the Makefile is set to it, so that make sdout starts from it.
+#
 # Pull requests and main are only built, as test builds of version "dev", to download from the run.
 name: Release
 
@@ -175,3 +177,35 @@ jobs:
               sh release/notes.sh "$VERSION" "files/kaiHEN-$VERSION.zip" devkit-packages.txt > notes.md
               gh release create "$VERSION" --title "kaiHEN $VERSION" --notes-file notes.md files/*
           fi
+
+  # make sdout starts from the last release (BASE_VERSION in the Makefile): once a release is out,
+  # the default branch is moved to it. Not for one made from another branch, or an older one.
+  makefile:
+    name: Move the Makefile to the release
+    needs: [version, release]
+    if: always() && github.ref_type == 'tag' && github.event_name == 'push' && needs.version.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.release.result)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Set BASE_VERSION
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> /dev/null || true)
+          if [ "$latest" != "$VERSION" ] || ! git merge-base --is-ancestor "$GITHUB_SHA" HEAD; then
+              echo "::notice::$VERSION is not the latest release of $BRANCH: the Makefile stays as it is"
+              exit 0
+          fi
+          sed -i "s/^BASE_VERSION ?= .*/BASE_VERSION ?= $VERSION/" Makefile
+          if git diff --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Makefile: start from $VERSION" Makefile
+          git push origin "HEAD:$BRANCH"
