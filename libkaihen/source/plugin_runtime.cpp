@@ -75,7 +75,7 @@ bool isAdoptHandles(const ounce::CmifRequest& request) {
     const HipcMetadata& meta = request.hipc.meta;
     return request.valid && meta.type == CmifCommandType_Request &&
         request.command_id == PluginStartupCommand_AdoptHandles &&
-        meta.num_copy_handles == 3 && !meta.num_move_handles;
+        (meta.num_copy_handles == 2 || meta.num_copy_handles == 3) && !meta.num_move_handles;
 }
 
 /// Creates the events and the control session that the AdoptHandles reply
@@ -123,7 +123,9 @@ Result adoptHandles(void* message, const ounce::CmifRequest& request,
 
     g_received.sm_session = request.hipc.data.copy_handles[0];
     g_received.fs_root = request.hipc.data.copy_handles[1];
-    g_received.hen_session = request.hipc.data.copy_handles[2];
+    // Older kaiHEN builds give no session with HEN.
+    if (request.hipc.meta.num_copy_handles == 3)
+        g_received.hen_session = request.hipc.data.copy_handles[2];
 
     // The kernel passes an INVALID_HANDLE in the copy list through unchanged,
     // so a plugin without a service sends one in the third place.
@@ -142,7 +144,7 @@ Result serveBootstrapRequest(Handle session, Handle* release_event, bool* adopte
     Result rc;
 
     if (ounce::isQueryPointerBufferSize(request)) {
-        ounce::writePointerBufferSizeReply(message);
+        ounce::writePointerBufferSizeReply(message, PluginRuntimeVersion);
         rc = 0;
     } else if (isAdoptHandles(request)) {
         rc = adoptHandles(message, request, &reply, release_event);

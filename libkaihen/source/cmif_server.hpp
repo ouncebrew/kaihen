@@ -107,9 +107,8 @@ inline void writeReply(void* message, Result result, const void* data, size_t si
     }
 }
 
-/// Replies to a QueryPointerBufferSize request: the size is 0.
-inline void writePointerBufferSizeReply(void* message) {
-    const u16 pointer_buffer_size = 0;
+/// Replies to a QueryPointerBufferSize request.
+inline void writePointerBufferSizeReply(void* message, u16 pointer_buffer_size = 0) {
     writeReply(message, 0, &pointer_buffer_size, sizeof(pointer_buffer_size));
 }
 
