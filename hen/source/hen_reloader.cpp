@@ -100,8 +100,10 @@ Result HenReloader::handOver(void* context, Service* hen) {
     R_TRY(status.initialization_result);
     const HenReloadBegin begin = {HenReloadVersion, 0, self->request_.own_process};
     R_TRY(henBeginReload(hen, &begin));
-    R_TRY(henAdoptReloadClient(hen, self->request_.client_session,
-                               self->request_.client_process_handle));
+    if (self->request_.client_process) {
+        R_TRY(henAdoptReloadClient(hen, self->request_.client_session,
+                                   self->request_.client_process_handle));
+    }
     R_TRY(henAdoptFilesystemRoot(hen, self->request_.fs_root));
     R_TRY(henAdoptServiceManager(hen, self->request_.sm_session));
     R_TRY(henReleaseControlPort(hen));

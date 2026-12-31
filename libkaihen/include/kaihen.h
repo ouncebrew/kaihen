@@ -359,6 +359,13 @@ NX_INLINE Result henReloadFromApplication(Service* s, Service* out) {
     return rc;
 }
 
+/// As henReloadFromApplication, for a program that does not stay open, such as
+/// a plugin, which the reload ends. It returns at once. The reload begins when
+/// no application runs; henCancelReload withdraws it until then.
+NX_INLINE Result henReload(Service* s) {
+    return serviceDispatch(s, HenHomebrewCommand_ReloadHen);
+}
+
 /// Gets the state of the last reload. After one, the new HEN answers.
 NX_INLINE Result henGetReloadStatus(Service* s, HenReloadStatus* out) {
     return serviceDispatchOut(s, HenHomebrewCommand_GetReloadStatus, *out);

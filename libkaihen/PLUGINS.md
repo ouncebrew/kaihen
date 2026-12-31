@@ -241,7 +241,8 @@ its control-session copy at exit; the plugin owns its server end until
 A plugin's session with HEN answers the plugin list (`henGetPluginCount`,
 `henGetPluginName`), `henOpenPlugin` and the status queries. Its other commands
 fail with BadInput, so a plugin cannot run a plugin action, reload HEN or read
-a process handle. To reach a plugin under another donor, a plugin opens it on
+a process handle. A plugin that reloads HEN sends `henReload` on a session from
+`kaihenOpenHomebrewSession`; the reload ends the plugin too. To reach a plugin under another donor, a plugin opens it on
 its own session, for example `henOpenPlugin(pluginRuntimeHen(), "mmio-vi2", ...)`.
 
 Plugins link `-lounce_core`, libounce without mimalloc, and keep newlib's
