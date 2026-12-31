@@ -1,34 +1,101 @@
 # SPDX-License-Identifier: ISC
 #
-# Pushing a version tag builds kaiHEN-VERSION.zip and libkaihen's pacman
-# package and publishes them as that tag's GitHub release. The tag is kaiHEN's
-# version; the annotated tag's message begins the release notes, and
-# release/notes.sh adds the layout, sources and SHA-256:
+# To release kaiHEN: Actions, Release, Run workflow. It builds the branch and drafts the release
+# with everything attached: the zip, libkaihen's pacman package and the notes. Look it over, edit
+# the notes, and publish it; that makes the tag, on the commit that was built. The version is the
+# one typed in, or the next one (1.0.1 after 1.0.0) when left empty. No file is attached by hand.
+#
+# Pushing a version tag works too, and publishes at once; an annotated tag's message begins the
+# notes:
 #   git tag -a 1.0.0 && git push origin 1.0.0
-# A release created on GitHub's page pushes its tag too: it keeps its own notes, and gets the
-# files built here a few minutes later. Don't attach a zip by hand.
-# Pull requests, main, and running the workflow by hand build them without publishing them.
+# So does a release made on GitHub's page, which pushes its tag: it gets the files a few minutes
+# later and keeps its notes. release/notes.sh writes the layout, sources and SHA-256.
+#
+# Pull requests and main are only built, as test builds of version "dev", to download from the run.
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, such as 1.1.0 (empty: the next one)'
+        required: false
+        type: string
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
     branches: [main]
   pull_request:
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
-# A newer push replaces the test build before it; a release is always finished.
+# A pull request's newer push replaces the build before it.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  release:
-    name: Build and publish kaiHEN.zip
+  version:
+    name: Choose the version
     runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.choose.outputs.kind }}
+      version: ${{ steps.choose.outputs.version }}
+    steps:
+      # kind: draft, tag, test, or none (nothing to do)
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ inputs.version }}
+        run: |
+          repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              kind=draft
+              version="$INPUT"
+              tags=$(git ls-remote --tags --refs "$repository" | sed 's|.*refs/tags/||' |
+                  { grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' || true; } | sort -V)
+              if [ -z "$version" ]; then
+                  last=$(printf '%s\n' "$tags" | tail -n 1)
+                  version=1.0.0
+                  if [ -n "$last" ]; then version="${last%.*}.$((${last##*.} + 1))"; fi
+              fi
+              if ! printf '%s\n' "$version" | grep -Exq '[0-9]+\.[0-9]+\.[0-9]+'; then
+                  echo "::error::\"$version\" is not a version such as 1.0.1"
+                  exit 1
+              fi
+              if printf '%s\n' "$tags" | grep -Fxq "$version"; then
+                  echo "::error::$version is out already. Choose a new version, or delete its release and its tag first."
+                  exit 1
+              fi
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+              kind=tag
+              version="$GITHUB_REF_NAME"
+              # Publishing a draft pushes its tag: its files are this workflow's already
+              uploader=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$version" \
+                  --jq ".assets[] | select(.name == \"kaiHEN-$version.zip\") | .uploader.login" 2> /dev/null || true)
+              if [ "$uploader" = "github-actions[bot]" ]; then
+                  kind=none
+              fi
+          else
+              kind=test
+              version=dev
+          fi
+          echo "$kind: $version"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build kaiHEN ${{ needs.version.outputs.version }}
+    needs: version
+    if: needs.version.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      KIND: ${{ needs.version.outputs.kind }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,48 +109,69 @@ jobs:
           docker run --rm ounce-devkit dkp-pacman -Q libounce ouncevk libkaihen > devkit-packages.txt
           cat devkit-packages.txt
 
-      # A test build has the version "dev".
-      - name: Build kaiHEN.zip
+      - name: Build kaiHEN's zip
         run: |
-          version="$GITHUB_REF_NAME"
-          if [ "$GITHUB_REF_TYPE" != tag ]; then
-              version=dev
-          fi
           docker build --build-arg RELEASE=1 --build-arg DEVKIT_IMAGE=ounce-devkit \
-              --build-arg VERSION="$version" --output type=local,dest=out .
+              --build-arg VERSION="$VERSION" --output type=local,dest=out .
+          mkdir -p files
+          cp out/kaiHEN.zip "files/kaiHEN-$VERSION.zip"
 
       # libkaihen is versioned with the date.
       - name: Build libkaihen's package
         run: |
-          version=$(date +%Y%m%d)
-          docker build -f packaging/Dockerfile --build-arg VERSION="$version" \
+          docker build -f packaging/Dockerfile --build-arg VERSION="$(date +%Y%m%d)" \
               --build-arg SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" \
               --output type=local,dest=package .
           (cd package && for package in *.pkg.tar.zst; do sha256sum "$package" > "$package.sha256"; done)
+          cp package/libkaihen-*.pkg.tar.zst package/libkaihen-*.pkg.tar.zst.sha256 files/
 
       - name: Keep the test build
-        if: github.ref_type != 'tag'
+        if: env.KIND == 'test'
         uses: actions/upload-artifact@v4
         with:
           name: kaiHEN
-          path: |
-            out/kaiHEN.zip
-            package/
+          path: files/
 
-      # actions/checkout does not keep an annotated tag's message.
-      - name: Publish
-        if: github.ref_type == 'tag'
+      # GitHub's signed record of the commit and the run that made these files:
+      #   gh attestation verify kaiHEN-VERSION.zip --repo ouncebrew/kaihen
+      - name: Sign the files' origin
+        if: env.KIND != 'test'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            files/*.zip
+            files/*.pkg.tar.zst
+
+      - name: Draft the release
+        if: env.KIND == 'draft'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$GITHUB_REF_NAME"
-          git fetch --depth=1 --force origin "+refs/tags/$version:refs/tags/$version"
-          zip="kaiHEN-$version.zip"
-          cp out/kaiHEN.zip "$zip"
-          set -- "$zip" package/libkaihen-*.pkg.tar.zst package/libkaihen-*.pkg.tar.zst.sha256
-          if gh release view "$version" > /dev/null 2>&1; then
-              gh release upload "$version" --clobber "$@"
+          {
+              gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$VERSION" \
+                  -f target_commitish="$GITHUB_SHA" --jq .body
+              echo
+              sh release/notes.sh "$VERSION" "files/kaiHEN-$VERSION.zip" devkit-packages.txt
+          } > notes.md
+          # (one from an earlier run, not published)
+          if [ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
+              gh release delete "$VERSION" --yes
+          fi
+          url=$(gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "kaiHEN $VERSION" \
+              --notes-file notes.md files/*)
+          echo "### [kaiHEN $VERSION is drafted]($url)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Look it over, edit the notes, and publish it. The files are already attached." >> "$GITHUB_STEP_SUMMARY"
+
+      # actions/checkout does not keep an annotated tag's message.
+      - name: Publish the tag's release
+        if: env.KIND == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --depth=1 --force origin "+refs/tags/$VERSION:refs/tags/$VERSION"
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+              gh release upload "$VERSION" --clobber files/*
           else
-              sh release/notes.sh "$version" "$zip" devkit-packages.txt > notes.md
-              gh release create "$version" --title "kaiHEN $version" --notes-file notes.md "$@"
+              sh release/notes.sh "$VERSION" "files/kaiHEN-$VERSION.zip" devkit-packages.txt > notes.md
+              gh release create "$VERSION" --title "kaiHEN $VERSION" --notes-file notes.md files/*
           fi

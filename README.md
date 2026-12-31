@@ -90,11 +90,7 @@ writes `out/ro/main`, `out/hen/main`, `out/attach/subsdk`,
 docker build --build-arg RELEASE=1 --output out .
 ```
 
-writes the release, `out/kaiHEN.zip`. The release workflow
-(`.github/workflows/release.yaml`) does this for every version tag and attaches
-the zip to that tag's release, also when the release was created on GitHub's
-page. It builds pull requests and `main` too, as a test build to download from
-the run. The zip's `sdcard/` folder is the SD card:
+writes the release, `out/kaiHEN.zip`. Its `sdcard/` folder is the SD card:
 nx-hbmenu (`sdcard/hbmenu.nro`), RO, kaiHEN and nx-hbloader
 (`sdcard/kaihen/bin/ro/main`, `sdcard/kaihen/bin/hen/main`,
 `sdcard/kaihen/bin/game/main`), the attach module
@@ -108,6 +104,20 @@ The acquisition tool also reads RO from there during startup. It reads
 `bootstrap.bin` itself; `sdcard/kaihen/bootstrap.bin` is the same file, for
 loaders that start kaiHEN from the card (Civ-Autoloader). `licenses/` has the
 licenses of everything in the zip.
+
+### Releasing
+
+On GitHub: Actions, Release, Run workflow. It builds the branch and drafts the
+release with the zip, libkaihen's package and the notes; look it over, edit the
+notes and publish it. The version is the one typed in, or the next one when left
+empty. Nothing is attached by hand, so a release always has what its commit
+builds. Then raise `BASE_VERSION` in the `Makefile`.
+
+`gh attestation verify kaiHEN-VERSION.zip --repo ouncebrew/kaihen` checks that a
+zip was built there, and from which commit. Pull requests and `main` are built
+too, as test builds to download from the run.
+
+### Host tests
 
 The host tests, `sh hen/test.sh` and `sh ro/test.sh`,
 build with the host compiler and read libounce's headers from
