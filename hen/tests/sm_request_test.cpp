@@ -100,6 +100,14 @@ void testGetService() {
     cmifRequest(message, CmifCommandType_Request, 1, &gap, sizeof(gap));
     expect(decodeRequest(message).kind == RequestKind::Invalid, "character after NUL");
 
+    const SmServiceName ctrl = {{'f', 's', '\x01'}};
+    cmifRequest(message, CmifCommandType_Request, 1, &ctrl, sizeof(ctrl));
+    expect(decodeRequest(message).kind == RequestKind::Invalid, "non-printable character in name");
+
+    const SmServiceName space = {{'f', ' ', 's'}};
+    cmifRequest(message, CmifCommandType_Request, 1, &space, sizeof(space));
+    expect(decodeRequest(message).kind == RequestKind::Invalid, "space in name");
+
     // CMIF pads the arguments to its alignment, so a short name cannot be
     // told from a padded one (SM cannot either). The decoder must only stay
     // inside the message buffer, which ASan checks.

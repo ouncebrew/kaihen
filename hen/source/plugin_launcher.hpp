@@ -138,6 +138,7 @@ class PluginLauncher {
     struct LaunchCall;
     struct HandoffCall;
     struct ExitRequestCall;
+    struct ProcessManagerScope;
 
     static void threadMain(void* argument);
     static void launchMain(void* argument);
@@ -147,6 +148,7 @@ class PluginLauncher {
     void mark(HenPluginStage stage) { stage_.store(stage, std::memory_order_relaxed); }
     Result run();
     Result openProcessManager();
+    void closeProcessManager();
     Result checkExecutable(const char* path);
     Result preparePackage();
     bool replacesCreport();
@@ -174,6 +176,8 @@ class PluginLauncher {
 
     GameArm& game_;
     SmProxy& sm_proxy_;
+    Mutex pm_lock_ = {};
+    u32 pm_users_ = 0;
     Handle fs_root_ = INVALID_HANDLE;
     Handle sm_session_ = INVALID_HANDLE;
     PluginSessions* plugin_sessions_ = nullptr;
