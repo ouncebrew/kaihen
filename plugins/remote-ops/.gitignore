@@ -1,0 +1,12 @@
+# build output
+build/
+*.nso
+*.elf
+
+# per-deployment secrets — never tracked
+source/remote_ops_key_private.h
+private/
+*.hex
+
+# python
+__pycache__/

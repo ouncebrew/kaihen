@@ -1,0 +1,18 @@
+#pragma once
+
+/* Local build key. This file is a placeholder — copy it and put in your own key.
+ *
+ * The plugin sends a fresh 32-byte challenge per connection and requires
+ * HMAC-SHA-256 with this key. It is a per-deployment secret: a key committed to a
+ * public repository is a key everyone has, so the real header is not tracked.
+ *
+ *   cp source/remote_ops_key_private.h.example source/remote_ops_key_private.h
+ *
+ * Generate 32 random bytes and keep the client-side copy out of version control too.
+ */
+static const unsigned char remote_ops_key[32] = {
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+};
