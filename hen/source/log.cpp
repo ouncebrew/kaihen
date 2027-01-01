@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "log.hpp"
+#include "log_buffer.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -28,22 +29,6 @@ bool g_ready = false;
 bool g_time_ready = false;
 Thread g_sd_thread = {};
 alignas(0x1000) u8 g_sd_thread_stack[ThreadStackSize] = {};
-
-void appendLocked(const char* text, size_t length) {
-    if (!length)
-        return;
-    // The SD writer consumes this bounded queue; the HEN main thread never
-    // opens or writes the log file.
-    if (g_pending_length + length > PendingSize) {
-        const size_t keep_pending = PendingSize / 2;
-        const size_t drop = g_pending_length > keep_pending
-                                ? g_pending_length - keep_pending : 0;
-        std::memmove(g_pending, g_pending + drop, g_pending_length - drop);
-        g_pending_length -= drop;
-    }
-    std::memcpy(g_pending + g_pending_length, text, length);
-    g_pending_length += length;
-}
 
 /// Owns all SD I/O. The HEN main thread only appends to g_pending; this
 /// thread takes a snapshot, writes it, flushes, commits and closes the file.
@@ -128,7 +113,7 @@ void logWrite(const char* format, ...) {
     char line[256] = {};
     va_list args;
     va_start(args, format);
-    const int length = std::vsnprintf(line, sizeof(line), format, args);
+    const size_t length = detail::formatLogMessage(line, format, args);
     va_end(args);
     if (length <= 0)
         return;
@@ -157,10 +142,11 @@ void logWrite(const char* format, ...) {
             static_cast<unsigned long long>(
                 frequency ? armGetSystemTick() / frequency : 0));
     }
-    if (entry_length > 0 && entry_length < static_cast<int>(sizeof(entry)))
-        appendLocked(entry, static_cast<size_t>(entry_length));
-    appendLocked(line, static_cast<size_t>(length));
-    appendLocked("\n", 1);
+    const size_t prefix_length =
+        entry_length > 0 && entry_length < static_cast<int>(sizeof(entry))
+            ? static_cast<size_t>(entry_length) : 0;
+    detail::enqueueLogRecord(g_pending, g_pending_length, entry, prefix_length,
+                             line, length);
     mutexUnlock(&g_mutex);
 }
 

@@ -51,6 +51,15 @@ attach = 0
 `[log] sd` queues new lines in a fixed-size buffer and appends them to
 `sdmc:/kaihen/hen-log.txt` every two seconds; a log over 1 MiB is started
 afresh at HEN's first write. It is off by default, and nothing is kept then.
+A long diagnostic message is truncated with an ellipsis, and queue pressure
+removes old complete lines. The log is best effort, not a crash-proof trace.
+
+For intermittent failures after standby (issue #10), include the kaiHEN and
+firmware versions, approximate sleep duration, whether the console was docked,
+network/flight-mode state, and whether the same operation worked before sleep.
+If available, attach the relevant portion of the existing diagnostic log after
+reviewing it for personal information. A missing entry does not prove that an
+operation did not run: queued logs may be lost before the next SD write.
 
 ## Control interface
 
