@@ -269,5 +269,16 @@ resident (`build/builtin-tail.bin`) and the mapped image
 (`build/builtin-resident.bin`). It needs devkitA64 and libounce-nx's
 `switch2_cpu.mk`; pass `LIBOUNCE_NX=DIR` for an installed libounce.
 
-`make test` builds and runs the host tests. Run them from this folder:
-`tail-image-test` reads the built images from `build/`.
+To run the self-contained PC tests (26 executables), use:
+
+```sh
+make -j host-test
+```
+
+This needs only GNU Make, a host C/C++20 compiler and standard development
+headers; neither devkitA64 nor libounce-nx is needed. It skips only the
+linked-image test, which reads real target images from `build/`.
+
+`make test` remains the full validation: it also builds the AArch64 objects
+and linked images and runs `tail-image-test`. Run both targets from this
+folder. A successful host-only run is not a target build or a console test.

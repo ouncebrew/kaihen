@@ -3,7 +3,28 @@ CXX ?= c++
 CXXFLAGS ?= -std=c++20 -O2 -Wall -Wextra -Werror
 A64_PREFIX ?= /opt/devkitpro/devkitA64/bin/aarch64-none-elf-
 LIBOUNCE_NX ?= ../../../../api_reimplement/libounce-nx/nx
+HOST_TESTS := build/romfs-compose-test build/romfs-image-test \
+    build/codefs-nso-test build/codefs-ips-test build/codefs-view-test \
+    build/codefs-scan-test build/codefs-directory-view-test \
+    build/sd-tree-scan-test build/fs-arena-test build/sd-file-catalog-test \
+    build/romfs-mount-bindings-test build/romfs-mount-plan-test \
+    build/codefs-identity-test build/codefs-mount-test \
+    build/codefs-package-test build/resident-image-test \
+    build/codefs-bindings-test build/fs-sd-capture-test build/romfs-path-test \
+    build/overlay-map-test build/resident-adapter-test \
+    build/resident-adapter-versioned-test build/resident-package-test \
+    build/storage-identity-test build/storage-bindings-test \
+    build/handoff-broker-test
+
+# Pure host targets do not need the Switch 2 CPU flags or cross compiler.
+# Keep the include mandatory for any target build, including mixed invocations
+# and the implicit default goal.
+HOST_ONLY_GOALS := host-test clean build $(HOST_TESTS) build/romfs-path.host.o
+ifeq ($(strip $(MAKECMDGOALS)),)
 include $(LIBOUNCE_NX)/switch2_cpu.mk
+else ifneq ($(filter-out $(HOST_ONLY_GOALS),$(MAKECMDGOALS)),)
+include $(LIBOUNCE_NX)/switch2_cpu.mk
+endif
 # The built-in resident's code pages. HEN's heap layout (BuiltinCodeSize in
 # ../hen/source/layeredfs_heap_layout.hpp) must reserve the same size.
 BUILTIN_CODE_SIZE := 0x9000
@@ -16,31 +37,14 @@ A64_RESIDENT_SMALL_FLAGS := $(A64_RESIDENT_FLAGS) -Os
 
 .DEFAULT_GOAL := all
 
-all: build/codefs-view-test build/codefs-scan-test \
-     build/codefs-directory-view-test \
-     build/codefs-nso-test build/codefs-nso.a64.o \
-     build/codefs-ips-test build/codefs-ips.a64.o \
-     build/sd-tree-scan-test build/sd-tree-scan.a64.o \
-     build/romfs-compose-test build/romfs-image-test \
-     build/fs-arena-test build/fs-arena.a64.o \
-     build/sd-file-catalog-test build/sd-file-catalog.a64.o \
-     build/romfs-mount-bindings-test build/romfs-mount-bindings.a64.o \
-     build/romfs-mount-plan-test \
-     build/romfs-mount-plan.a64.o \
-     build/codefs-identity-test build/codefs-mount-test \
-     build/signed-policy.a64.o \
-     build/codefs-package-test build/codefs-package.a64.o \
-     build/resident-image-test \
-     build/codefs-bindings-test build/fs-sd-capture-test \
-     build/codefs-view.a64.o build/codefs-scan.a64.o \
-     build/codefs-identity.a64.o build/codefs-mount.a64.o \
-     build/codefs-bindings.a64.o build/fs-sd-capture.a64.o \
-     build/romfs-path-test build/overlay-map-test \
-     build/resident-adapter-test build/resident-adapter-versioned-test \
-     build/resident-package-test build/tail-image-test \
-     build/storage-identity-test \
-     build/storage-bindings-test \
-     build/handoff-broker-test
+all: $(HOST_TESTS) build/codefs-nso.a64.o build/codefs-ips.a64.o \
+    build/sd-tree-scan.a64.o build/fs-arena.a64.o build/sd-file-catalog.a64.o \
+    build/romfs-mount-bindings.a64.o build/romfs-mount-plan.a64.o \
+    build/signed-policy.a64.o build/codefs-package.a64.o \
+    build/codefs-view.a64.o build/codefs-scan.a64.o \
+    build/codefs-identity.a64.o build/codefs-mount.a64.o \
+    build/codefs-bindings.a64.o build/fs-sd-capture.a64.o \
+    build/tail-image-test
 
 build:
 	mkdir -p $@
@@ -305,34 +309,15 @@ build/handoff-broker-test: handoff_broker.cpp handoff_broker_test.cpp \
                            handoff_broker.hpp resident_adapter.hpp | build
 	$(CXX) $(CXXFLAGS) handoff_broker.cpp handoff_broker_test.cpp -o $@
 
-test: all
-	./build/romfs-compose-test
-	./build/romfs-image-test
-	./build/codefs-nso-test
-	./build/codefs-ips-test
-	./build/codefs-view-test
-	./build/codefs-scan-test
-	./build/codefs-directory-view-test
-	./build/sd-tree-scan-test
-	./build/fs-arena-test
-	./build/sd-file-catalog-test
-	./build/romfs-mount-bindings-test
-	./build/romfs-mount-plan-test
-	./build/codefs-identity-test
-	./build/codefs-mount-test
-	./build/codefs-package-test
-	./build/resident-image-test
-	./build/codefs-bindings-test
-	./build/fs-sd-capture-test
-	./build/romfs-path-test
-	./build/overlay-map-test
-	./build/resident-adapter-test
-	./build/resident-adapter-versioned-test
-	./build/resident-package-test
+# The full test still builds the target images and checks the linked tail.
+test: all host-test
 	./build/tail-image-test
-	./build/storage-identity-test
-	./build/storage-bindings-test
-	./build/handoff-broker-test
+
+host-test: $(HOST_TESTS)
+	@set -e; for test in $(HOST_TESTS); do \
+	    printf '%s\n' "$$test"; \
+	    "./$$test"; \
+	done
 
 # The built-in resident has BUILTIN_CODE_SIZE code pages and is installed by
 # HEN.
@@ -444,4 +429,4 @@ clean:
 	rm -rf build
 
 -include $(wildcard build/*.d)
-.PHONY: all test builtin-image builtin-installer clean
+.PHONY: all test host-test builtin-image builtin-installer clean
