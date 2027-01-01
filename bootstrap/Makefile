@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # The native bootstrap: a freestanding program that runs mapped into the
-# acquisition process, linked with bootstrap.ld into a flat binary.
+# acquisition process, linked with bootstrap.ld into a self-describing NRO.
 DEVKITPRO ?= /opt/devkitpro
 LIBOUNCE ?= $(DEVKITPRO)/libounce
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
@@ -30,7 +30,7 @@ $(OUT)/bootstrap.elf: $(OBJECTS) bootstrap.ld $(LIBOUNCE)/lib/libounce_core.a
 	    $(OBJECTS) $(LIBOUNCE)/lib/libounce_core.a -lc -o $@
 
 $(OUT)/bootstrap.bin: $(OUT)/bootstrap.elf
-	$(PREFIX)objcopy -O binary $< $@
+	$(DEVKITPRO)/tools/bin/elf2nro $< $@
 
 clean:
 	rm -rf $(OUT)
