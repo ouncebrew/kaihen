@@ -17,3 +17,5 @@ $cxx $flags -I"$nx/include" source/config.cpp tests/config_test.cpp -o build/tes
 build/tests/config
 $cxx $flags -I"$nx/include" tests/plugin_image_test.cpp -o build/tests/plugin_image
 build/tests/plugin_image
+$cxx $flags tests/game_arm_input_test.cpp -o build/tests/game_arm_input
+build/tests/game_arm_input

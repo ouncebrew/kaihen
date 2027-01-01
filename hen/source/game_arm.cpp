@@ -17,6 +17,7 @@
 #include <cstring>
 #include <switch.h>
 #include "game_arm.hpp"
+#include "game_arm_input.hpp"
 #include "log.hpp"
 #include "layeredfs_heap_channel.hpp"
 #include "../../common/control.h"
@@ -522,7 +523,8 @@ Result GameArm::waitForInput() {
     if (choice == InputChoice::Unknown) {
         reapplyInputSettings();
     }
-    if (choice != InputChoice::Pressed || applicationRunning()) {
+    if (hen::ignoreOverrideInput(choice == InputChoice::Pressed,
+                                 [this] { return applicationRunning(); })) {
         return 0;
     }
 
@@ -700,9 +702,9 @@ Result GameArm::receiveGameMount() {
         rc = gate_->pending(ready);
         if (R_FAILED(rc)) return restoreGate(rc);
         if (!ready) {
-            const bool give_up = status_.mounts == 0
-                                     ? !overrideButtonHeld()
-                                     : armGetSystemTick() >= second_mount_deadline_;
+            const bool give_up = hen::cancelIdleOverride(status_.mounts == 0,
+                [this] { return overrideButtonHeld(); },
+                [] { return armGetSystemTick(); }, second_mount_deadline_);
             return give_up ? restoreGate(0, State::OpenPackage) : 0;
         }
         trace_.write(GameTracePoint_RequestReady, 0, status_.mounts);
