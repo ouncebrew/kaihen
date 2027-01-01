@@ -88,8 +88,9 @@ version 15:
 | 105 `GetReloadStatus` | the progress and result of the last reload |
 | 106 `CancelReload` | nothing; withdraws a reload that has changed nothing yet |
 | 107 `ReloadHenFromApplication` | a session with the new HEN, which replaces this one while the calling application stays open |
+| 108 `ReloadHen` | nothing; reloads HEN once no application runs, for a caller that does not stay open, such as a plugin |
 
-A HEN without commands 28, 100 to 103 or 105 to 107 answers `KAIHEN_RESULT_UNKNOWN_COMMAND`.
+A HEN without commands 28, 100 to 103 or 105 to 108 answers `KAIHEN_RESULT_UNKNOWN_COMMAND`.
 
 The FS root is already initialized. libounce installs it as the `fsp-srv`
 override and clones it without sending `SetCurrentProcess`, which would
@@ -119,6 +120,10 @@ HEN can replace itself without a restart of the console
 (`source/hen_reloader.cpp`). A homebrew app asks for it with
 `ReloadHenFromApplication` and stays open meanwhile. It must then close to
 the HOME Menu: hbmenu's sessions with the old HEN are gone.
+
+A plugin, or an overlay in one, cannot stay open: the reload ends it. It asks
+with `ReloadHen` instead. HEN then waits until no application runs, and does
+the same steps without an app. Only `CancelReload` withdraws it.
 
 1. HEN starts the new HEN beside itself, as it starts a plugin, and copies it
    every handle that the bootstrap gave. Up to here a failure ends the new

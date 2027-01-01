@@ -711,6 +711,9 @@ void HenServer::serveHomebrewCommand(const ReceivedRequest& request, u32 index,
     case HenHomebrewCommand_CancelReload:
         reply.result = withdrawReload() ? 0 : MAKERESULT(Module_Libnx, LibnxError_NotFound);
         break;
+    case HenHomebrewCommand_ReloadHen:
+        reply.result = requestReload();
+        break;
     case HenHomebrewCommand_ReloadHenFromApplication:
         reply.result = requestReloadFromApplication(index, &reply.copy_handle);
         reply.close_copy_after_send = R_SUCCEEDED(reply.result);
@@ -1436,7 +1439,9 @@ Result HenServer::beginReload() {
     request.client_process = reload_client_process_;
     request.client_session = reload_client_session_;
     // Closing this session withdraws a waiting reload, so it is open here.
-    request.client_process_handle = homebrew_processes_[reload_client_index_];
+    // ReloadHen has no client.
+    request.client_process_handle = reload_client_index_ < MaxSessions
+        ? homebrew_processes_[reload_client_index_] : INVALID_HANDLE;
     // restartPlugins() starts every listed plugin that is not running.
     dropEndedPlugins(nullptr);
     static_assert(MaxPluginProcesses == ounce::MaxStatusPlugins);

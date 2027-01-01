@@ -277,6 +277,13 @@ typedef enum {
     /// the reload as CancelReload does. Plugins cannot use it. A HEN without it
     /// answers KAIHEN_RESULT_UNKNOWN_COMMAND.
     HenHomebrewCommand_ReloadHenFromApplication = 107,
+    /// As ReloadHenFromApplication, for a program that does not stay open: a
+    /// plugin, an overlay in one, or an application that exits. HEN accepts it
+    /// and waits until no application runs, the caller included. Closing the
+    /// session does not withdraw it: CancelReload does. After the reload the new
+    /// HEN's GetReloadStatus has the result. A HEN without it answers
+    /// KAIHEN_RESULT_UNKNOWN_COMMAND.
+    HenHomebrewCommand_ReloadHen = 108,
 } HenHomebrewCommand;
 
 typedef enum {
