@@ -14,12 +14,14 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <new>
 #include <switch/arm/counter.h>
 #include "server.hpp"
 #include "log.hpp"
+#include "layeredfs_heap_channel.hpp"
 #include "plugin_image.hpp"
 #include "../../common/plugin_folder.hpp"
 #include "../../common/sd_writer.hpp"
@@ -56,6 +58,9 @@ constexpr u32 ReloadPluginAttempts = 30;
 constexpr char ReloadFilePath[] = "/kaihen/hen-reload.txt";
 /// What happened to each plugin at boot, for the user (as the bootstrap writes it).
 constexpr char PluginStatusPath[] = "/kaihen/plugin-status.txt";
+/// How much ReadFilesystemMemory reads from FS at a time: one HIPC call per
+/// chunk, so larger chunks mean fewer calls for the same range.
+constexpr size_t FilesystemReadChunk = 0x10000;
 
 /// Hidden names are rejected: they are never plugin folders.
 bool validPluginName(const HenPluginName& name) {
@@ -67,9 +72,9 @@ bool isRequest(u32 type) {
     return type == CmifCommandType_Request || type == CmifCommandType_RequestWithContext;
 }
 
-bool hasBuffers(const HipcMetadata& meta) {
+bool hasUnsupportedBuffers(const HipcMetadata& meta) {
     return meta.num_send_statics || meta.num_recv_statics || meta.num_send_buffers ||
-        meta.num_recv_buffers || meta.num_exch_buffers;
+        meta.num_exch_buffers || meta.num_recv_buffers > 1;
 }
 
 } // namespace
@@ -332,12 +337,18 @@ HenServer::ReceivedRequest HenServer::receiveRequest() const {
         svcCloseHandle(parsed.hipc.data.move_handles[index]);
     }
 
-    request.accepted = parsed.valid && !hasBuffers(meta) && !meta.num_move_handles;
+    request.accepted = parsed.valid && !hasUnsupportedBuffers(meta) && !meta.num_move_handles;
     if (request.accepted) {
         request.command_id = parsed.command_id;
         request.data_size = parsed.data_size < sizeof(request.data) ? parsed.data_size
                                                                     : sizeof(request.data);
         std::memcpy(request.data, parsed.data, request.data_size);
+
+        if (meta.num_recv_buffers == 1) {
+            request.has_recv_buffer = true;
+            request.recv_buffer = hipcGetBufferAddress(&parsed.hipc.data.recv_buffers[0]);
+            request.recv_size = hipcGetBufferSize(&parsed.hipc.data.recv_buffers[0]);
+        }
     }
     return request;
 }
@@ -360,6 +371,11 @@ HenServer::CommandReply HenServer::serveRequest(const ReceivedRequest& request,
                                                 SessionRef session) {
     CommandReply reply;
     if (!request.accepted) {
+        return reply;
+    }
+    if (request.has_recv_buffer &&
+        (session.kind != SessionKind::Homebrew ||
+         request.command_id != HenHomebrewCommand_ReadFilesystemMemory)) {
         return reply;
     }
     if (request.type == CmifCommandType_Control &&
@@ -592,6 +608,15 @@ void HenServer::serveHomebrewCommand(const ReceivedRequest& request, u32 index,
     case HenHomebrewCommand_GetFilesystemProcess:
         reply.result = getFilesystemProcess(&reply.copy_handle);
         break;
+    case HenHomebrewCommand_ReadFilesystemMemory: {
+        HenFilesystemMemoryRange range;
+        if (request.data_size < sizeof(range)) {
+            break;
+        }
+        std::memcpy(&range, request.data, sizeof(range));
+        reply.result = readFilesystemMemory(request, range);
+        break;
+    }
     case HenHomebrewCommand_AddGameModules: {
         HenGameModuleFolder folder;
         if (request.data_size < sizeof(folder)) {
@@ -926,6 +951,51 @@ Result HenServer::getFilesystemProcess(Handle* out_process) {
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     }
     return 0;
+}
+
+/// Copies FS memory into the caller's buffer. LayeredFS shares the channel's
+/// pointer word, so this runs on the main loop and restores it before returning.
+/// A plugin start does not block it: the launcher's thread never moves that word.
+Result HenServer::readFilesystemMemory(const ReceivedRequest& request,
+                                       const HenFilesystemMemoryRange& range) {
+    if (!request.recv_buffer || !range.size || range.size > HEN_FILESYSTEM_READ_MAX ||
+        range.address > UINT64_MAX - range.size || request.recv_size != range.size) {
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    }
+    if (!game_.started() || reloader_.busy() || exit_requested_ ||
+        layeredfs_.status().phase == HenLayeredFsPhase_Unsafe) {
+        return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    }
+    const ounce::RetainedMemoryConfig& memory = game_.memoryChannel();
+    if (memory.storage == INVALID_HANDLE) {
+        return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    }
+
+    LayeredFsHeapChannel channel(memory.storage, memory.pointer_offset,
+                                 memory.data_offset);
+    Result rc = channel.begin();
+    if (R_FAILED(rc)) {
+        return rc;
+    }
+
+    u8* output = static_cast<u8*>(request.recv_buffer);
+    // Keep the client's mapped IPC buffer out of the FS storage call. Static:
+    // too large for the stack, and only the main thread calls this.
+    static u8 chunk[FilesystemReadChunk];
+    for (u64 offset = 0; offset < range.size && R_SUCCEEDED(rc); offset += sizeof(chunk)) {
+        const size_t count = std::min<u64>(sizeof(chunk), range.size - offset);
+        rc = channel.read(range.address + offset, chunk, count);
+        if (R_SUCCEEDED(rc)) {
+            std::memcpy(output + offset, chunk, count);
+        }
+    }
+
+    const Result restore = channel.restore();
+    if (R_FAILED(restore)) {
+        layeredfs_.reportChannelFailure(restore);
+        return restore;
+    }
+    return rc;
 }
 
 /// Asks the named plugin for a new client session.

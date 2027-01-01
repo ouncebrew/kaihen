@@ -64,7 +64,7 @@ plugin, creates an SM proxy session and a clone of the FS root.
 Homebrew programs get a HEN session through RO
 (`kaihenOpenHomebrewSession` in `libkaihen/include/kaihen.h`). Its
 commands are declared in `libkaihen/include/kaihen/protocol.h`, protocol
-version 15:
+version 16:
 
 | Command | Returns |
 |---|---|
@@ -81,6 +81,7 @@ version 15:
 | 26 `GetCurrentGameProcessHandle` | a copy of the current application's retained process handle, when RO has supplied one |
 | 27 `GetFilesystemProcess` | a copy of FS's process handle, for `kaihen/patch.h` |
 | 28 `AddGameModules` | nothing; games that start get the modules of a folder on the SD card while the session is open (`../attach/README.md`) |
+| 29 `ReadFilesystemMemory` | an FS memory range in the caller's receive buffer, through HEN's retained FS memory channel |
 | 100 `RunPluginAction` | nothing; HEN starts, stops or restarts a plugin |
 | 101 `GetPluginActionStatus` | the progress and result of the last plugin action |
 | 102 `GetRunningPluginName` | the running plugins, with or without IPC |
@@ -89,7 +90,7 @@ version 15:
 | 106 `CancelReload` | nothing; withdraws a reload that has changed nothing yet |
 | 107 `ReloadHenFromApplication` | a session with the new HEN, which replaces this one while the calling application stays open |
 
-A HEN without commands 28, 100 to 103 or 105 to 107 answers `KAIHEN_RESULT_UNKNOWN_COMMAND`.
+A HEN without commands 28, 29, 100 to 103 or 105 to 107 answers `KAIHEN_RESULT_UNKNOWN_COMMAND`.
 
 The FS root is already initialized. libounce installs it as the `fsp-srv`
 override and clones it without sending `SetCurrentProcess`, which would

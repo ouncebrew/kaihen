@@ -10,7 +10,7 @@
 #include <switch/types.h>
 
 /// The version of HEN's protocol, in HenStatus::protocol_version.
-#define HEN_PROTOCOL_VERSION 15
+#define HEN_PROTOCOL_VERSION 16
 
 #define HEN_PLUGIN_NAME_SIZE 64
 #define HEN_MAX_PLUGINS 16
@@ -208,6 +208,15 @@ typedef struct {
     u64 size;
 } KaihenApplicationMemoryRange;
 
+/// Most bytes one HenHomebrewCommand_ReadFilesystemMemory request may copy.
+#define HEN_FILESYSTEM_READ_MAX 0x400000
+
+/// A range of FS's memory for HenHomebrewCommand_ReadFilesystemMemory.
+typedef struct {
+    u64 address;
+    u64 size;
+} HenFilesystemMemoryRange;
+
 /// HEN's commands on a homebrew session.
 typedef enum {
     /// Returns HenStatus.
@@ -250,6 +259,13 @@ typedef enum {
     /// has this folder, and OutOfMemory after HEN_MAX_GAME_MODULE_FOLDERS
     /// folders. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.
     HenHomebrewCommand_AddGameModules = 28,
+    /// Takes HenFilesystemMemoryRange and writes the bytes to the request's
+    /// one receive buffer, whose size must equal the range's size. HEN reads
+    /// through its retained FS memory channel, for FS heap that RO cannot
+    /// map. The caller qualifies the address, which fits one FS memory
+    /// region and HEN_FILESYSTEM_READ_MAX bytes. A HEN without it answers
+    /// KAIHEN_RESULT_UNKNOWN_COMMAND.
+    HenHomebrewCommand_ReadFilesystemMemory = 29,
     /// Takes HenPluginActionRequest and starts, stops or restarts a plugin.
     /// The reply only says that HEN accepted it: GetPluginActionStatus
     /// follows it. A HEN without it answers KAIHEN_RESULT_UNKNOWN_COMMAND.

@@ -77,11 +77,14 @@ class HenServer {
     /// A request, copied out of the message buffer. Commands that make IPC
     /// calls of their own overwrite the buffer.
     struct ReceivedRequest {
-        bool accepted;   ///< A valid CMIF request with inline data and copied handles only.
+        bool accepted;   ///< A valid CMIF request with at most one receive buffer.
         u32 type;        ///< CmifCommandType
         u32 command_id;
         u32 num_copy_handles;
         Handle copy_handles[MaxCopyHandles];
+        bool has_recv_buffer;
+        void* recv_buffer; ///< The caller's receive buffer, mapped into HEN.
+        size_t recv_size;
         u8 data[ounce::MessageSize];
         size_t data_size;
     };
@@ -153,6 +156,8 @@ class HenServer {
     // Homebrew commands
     Result getCurrentGameProcessHandle(Handle* out_process);
     Result getFilesystemProcess(Handle* out_process);
+    Result readFilesystemMemory(const ReceivedRequest& request,
+                                const HenFilesystemMemoryRange& range);
     Result openPlugin(const HenPluginName& name, Handle* out_session);
     void removePlugin(u32 index);
     Result addGameModules(const HenGameModuleFolder& folder, u32 session);

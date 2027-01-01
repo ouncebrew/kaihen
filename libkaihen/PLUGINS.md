@@ -73,6 +73,12 @@ plugin that also runs on older builds, which gave HEN the handle after the
 plugins were ready, asks again after NotInitialized, from a thread of its own
 or between requests.
 
+A plugin that reads FS's heap uses `henReadFilesystemMemory` on its HEN
+session: RO cannot map FS heap memory (`svcMapProcessMemory` returns
+InvalidMemoryState), and HEN keeps the storage channel private because its
+pointer word is shared with LayeredFS. The caller qualifies the range, at most
+4 MiB, for example with `ouncehenQueryFsMemory`. Protocol version 16.
+
 ## Plugin folders
 
 Each plugin lives in its own folder, named after its `.nso`:
