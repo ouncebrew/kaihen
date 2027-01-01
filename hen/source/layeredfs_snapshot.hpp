@@ -62,6 +62,7 @@ struct LayeredFsSnapshot {
 /// reads nothing of the game's own. Publication is separate.
 Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
                               u64 program_id,
+                              const char* root,
                               const LayeredFsLooseCatalog& catalog,
                               const LayeredFs::RomfsImageLayout* image,
                               bool image_replaces,
