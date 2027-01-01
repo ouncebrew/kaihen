@@ -35,7 +35,7 @@ all: build/codefs-view-test build/codefs-scan-test \
      build/codefs-view.a64.o build/codefs-scan.a64.o \
      build/codefs-identity.a64.o build/codefs-mount.a64.o \
      build/codefs-bindings.a64.o build/fs-sd-capture.a64.o \
-     build/romfs-path-test build/overlay-map-test \
+     build/romfs-path-test build/romfs-path-source-test build/overlay-map-test \
      build/resident-adapter-test build/resident-adapter-versioned-test \
      build/resident-package-test build/tail-image-test \
      build/storage-identity-test \
@@ -253,6 +253,20 @@ build/romfs-path-test: romfs_path_test.c romfs_path.c romfs_path.h | build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror \
 	    romfs_path_test.c romfs_path.c -o $@
 
+build/romfs-path-source-test: romfs_path_source.cpp romfs_path_source_test.cpp \
+                             romfs_image_cache.hpp romfs_mount_bindings.cpp \
+                             romfs_mount_bindings.hpp codefs_identity.hpp \
+                             resident_adapter.cpp resident_adapter.hpp \
+                             resident_package.hpp resident_entry.hpp \
+                             resident_memory_layout.h handoff_broker.hpp \
+                             overlay_map.cpp overlay_map.hpp \
+                             storage_bindings.cpp storage_bindings.hpp \
+                             storage_identity.cpp storage_identity.hpp | build
+	$(CXX) $(CXXFLAGS) -pthread -DLAYEREDFS_VERSIONED -DLAYEREDFS_BUILTIN \
+	    romfs_path_source.cpp romfs_path_source_test.cpp resident_adapter.cpp \
+	    romfs_mount_bindings.cpp overlay_map.cpp storage_bindings.cpp \
+	    storage_identity.cpp -o $@
+
 build/overlay-map-test: overlay_map.cpp overlay_map_test.cpp overlay_map.hpp | build
 	$(CXX) $(CXXFLAGS) overlay_map.cpp overlay_map_test.cpp -o $@
 
@@ -325,6 +339,7 @@ test: all
 	./build/codefs-bindings-test
 	./build/fs-sd-capture-test
 	./build/romfs-path-test
+	./build/romfs-path-source-test
 	./build/overlay-map-test
 	./build/resident-adapter-test
 	./build/resident-adapter-versioned-test
@@ -354,6 +369,10 @@ build/builtin-handoff-broker.o: handoff_broker.cpp handoff_broker.hpp \
                                 resident_adapter.hpp | build
 	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -DLAYEREDFS_VERSIONED \
 	    -DLAYEREDFS_BUILTIN -c $< -o $@
+
+build/builtin-romfs_path_source.o: romfs_path_source.cpp romfs_image_cache.hpp \
+                                     romfs_mount_bindings.hpp | build
+	$(A64_PREFIX)g++ $(A64_RESIDENT_SMALL_FLAGS) -c $< -o $@
 
 build/builtin-%.o: %.cpp | build
 	$(A64_PREFIX)g++ $(A64_RESIDENT_FLAGS) -c $< -o $@

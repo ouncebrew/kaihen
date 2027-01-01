@@ -54,9 +54,9 @@ struct FileSource {
 // The size of an FS path buffer, including its terminating zero.
 constexpr std::size_t PathSourceCapacity = 0x301;
 
-// An SD file read by its path: the resident opens it through FS's SD
-// filesystem for each read and releases it afterwards, as ExeFS overrides
-// do, so a view holds no file open. The path is directory followed by name:
+// An SD file read by its path. The resident opens loose files and metadata
+// for each read; a bounded cache may retain RomFS image files until the
+// views are retired. The path is directory followed by name:
 // a title's romfs folder and "/Model/Link.bfres", or a whole file path and
 // no name. A view stores each directory once and shares it among its
 // ranges; joined, the two fit PathSourceCapacity.
@@ -143,7 +143,9 @@ std::uint64_t nextResidentRequest(std::uint64_t completed,
 bool reserveResidentBinding(ResidentRoot* root);
 void releaseResidentBinding(ResidentRoot* root);
 
-const ResidentContext* currentResidentContext();
+// Open continuations can service the mailbox but must not re-enter FS to
+// close cached file objects. Only read/size entries enable file draining.
+const ResidentContext* currentResidentContext(bool allow_cache_drain = false);
 
 } // namespace LayeredFs
 

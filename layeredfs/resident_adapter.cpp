@@ -224,14 +224,31 @@ void LayeredFs::releaseResidentBinding(ResidentRoot* root) {
         __atomic_fetch_sub(&root->binding_state, 1, __ATOMIC_ACQ_REL);
 }
 
-const LayeredFs::ResidentContext* LayeredFs::currentResidentContext() {
+const LayeredFs::ResidentContext* LayeredFs::currentResidentContext(
+    [[maybe_unused]] bool allow_cache_drain) {
 #if defined(LAYEREDFS_VERSIONED)
     auto* root = reinterpret_cast<ResidentRoot*>(
         const_cast<ResidentContext*>(layeredfsContext));
     if (!root)
         return nullptr;
+#if defined(LAYEREDFS_BUILTIN)
+    auto* image_cache = root->fallback && root->fallback->romfs_mounts
+        ? &root->fallback->romfs_mounts->image_cache : nullptr;
+    if (allow_cache_drain && image_cache &&
+        __atomic_load_n(&image_cache->shutdown_requested, __ATOMIC_ACQUIRE) &&
+        !__atomic_load_n(&image_cache->drained, __ATOMIC_ACQUIRE))
+        clearRomfsImageCache(image_cache);
+#endif
     const std::uint64_t request = __atomic_load_n(&root->request, __ATOMIC_ACQUIRE);
     if (request && request != __atomic_load_n(&root->completed, __ATOMIC_ACQUIRE)) {
+#if defined(LAYEREDFS_BUILTIN)
+        // The trigger opens a storage and then asks for its size. Defer
+        // quiescence to the read/size entry rather than releasing native
+        // file objects from FS's open continuation (see issue #41).
+        if (image_cache && !allow_cache_drain &&
+            (request & ResidentRequestKindMask) == ResidentRequestQuiesce)
+            return __atomic_load_n(&root->active, __ATOMIC_ACQUIRE);
+#endif
         std::uint64_t idle = 0;
         if (__atomic_compare_exchange_n(&root->processing, &idle, request,
                                         false, __ATOMIC_ACQ_REL,
@@ -249,6 +266,11 @@ const LayeredFs::ResidentContext* LayeredFs::currentResidentContext() {
                     __ATOMIC_ACQUIRE) == ResidentBindingsFrozen &&
                     __atomic_load_n(&root->in_flight,
                     __ATOMIC_ACQUIRE) == 1;
+#if defined(LAYEREDFS_BUILTIN)
+                // Path identities can be recycled only after cached file
+                // objects were released in FS, before the acknowledgement.
+                if (succeeded) succeeded = clearRomfsImageCache(image_cache);
+#endif
             } else if (kind == ResidentRequestPublish) {
                 const ResidentContext* expected = root->expected;
                 const ResidentContext* desired = root->desired;
@@ -479,7 +501,7 @@ extern "C" std::uint32_t layeredfsReadDispatch(
 #if defined(LAYEREDFS_VERSIONED)
     ResidentEntry entry;
     const auto* root = entry.root;
-    LayeredFs::currentResidentContext();
+    LayeredFs::currentResidentContext(true);
     if (root &&
         ((__atomic_load_n(&root->binding_state, __ATOMIC_ACQUIRE) &
           LayeredFs::ResidentBindingsFrozen) ||
@@ -552,7 +574,7 @@ extern "C" std::uint32_t layeredfsSizeDispatch(void* storage,
 #if defined(LAYEREDFS_VERSIONED)
     ResidentEntry entry;
     const auto* root = entry.root;
-    LayeredFs::currentResidentContext();
+    LayeredFs::currentResidentContext(true);
     if (root &&
         ((__atomic_load_n(&root->binding_state, __ATOMIC_ACQUIRE) &
           LayeredFs::ResidentBindingsFrozen) ||

@@ -167,6 +167,8 @@ class LayeredFsInstallation {
                       bool* idle);
     Result waitForWorkers(Handle storage, s64 pointer_offset,
                           s64 data_offset);
+    Result stopRomfsImageCache(Handle storage, s64 pointer_offset,
+                               s64 data_offset);
     Result removeStagedCode();
 
     void deleteCacheFile(const char* sd_path);

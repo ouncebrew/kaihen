@@ -17,6 +17,7 @@
 #pragma once
 
 #include "resident_adapter.hpp"
+#include "romfs_image_cache.hpp"
 
 namespace LayeredFs {
 
@@ -51,6 +52,7 @@ struct RomfsMountBindingTable {
     uint32_t last_plan_status;
     uint32_t last_fs_result;
     uint32_t last_catalog_status;
+    RomfsImageHandleCache image_cache;
 };
 
 // The caller must own one active resident-entry reference while looking up a

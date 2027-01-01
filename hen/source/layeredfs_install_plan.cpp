@@ -817,6 +817,51 @@ Result LayeredFsInstallation::waitForWorkers(Handle storage,
     return KERNELRESULT(TimedOut);
 }
 
+/// Stop retaining native file objects before the resident can be unmapped.
+/// A normal view retirement already drained the cache. If views remain,
+/// ask an FS worker to disable and drain it without requiring the storage
+/// bindings to close (the reload client itself may keep a storage open).
+Result LayeredFsInstallation::stopRomfsImageCache(Handle storage,
+                                                  s64 pointer_offset,
+                                                  s64 data_offset) {
+    if (!versions_) return 0;
+    if (!trigger_) return InvalidState;
+    using Cache = LayeredFs::RomfsImageHandleCache;
+    const u64 address = plan_.romfs_binding_table +
+        offsetof(LayeredFs::RomfsMountBindingTable, image_cache);
+    const u64 requested = 1;
+    LayeredFsHeapChannel writer(storage, pointer_offset, data_offset);
+    R_TRY(writer.begin());
+    Result result = writer.write(address + offsetof(Cache, shutdown_requested),
+                                 &requested, sizeof(requested));
+    const Result writer_restore = writer.restore();
+    if (R_FAILED(writer_restore)) {
+        memory_channel_safe_ = false;
+        return writer_restore;
+    }
+    R_TRY(result);
+
+    for (unsigned attempt = 0; attempt < 10; ++attempt) {
+        const Result pulse_result = trigger_->pulse();
+        u64 drained = 0;
+        LayeredFsHeapChannel reader(storage, pointer_offset, data_offset);
+        R_TRY(reader.begin());
+        result = reader.read(address + offsetof(Cache, drained),
+                             &drained, sizeof(drained));
+        const Result reader_restore = reader.restore();
+        if (R_FAILED(reader_restore)) {
+            memory_channel_safe_ = false;
+            return reader_restore;
+        }
+        R_TRY(result);
+        if (drained == 1) return 0;
+        R_TRY(pulse_result);
+        svcSleepThread(1000000);
+    }
+    // Nothing was unmapped. A failed reload leaves uncached reads available.
+    return KAIHEN_RESULT_PLUGIN_BUSY;
+}
+
 /// Puts FS's text back as it was before installTail().
 Result LayeredFsInstallation::removeStagedCode() {
     const auto remove = [this](OuncehenCodePatch* patches,
@@ -857,6 +902,7 @@ Result LayeredFsInstallation::uninstall(Handle storage, s64 pointer_offset,
     bool idle = false;
     R_TRY(codeFsIdle(storage, pointer_offset, data_offset, &idle));
     if (!idle) return KAIHEN_RESULT_PLUGIN_BUSY;
+    R_TRY(stopRomfsImageCache(storage, pointer_offset, data_offset));
 
     *changed = true;
     if (handoff_active_ && fs_root_ != INVALID_HANDLE)

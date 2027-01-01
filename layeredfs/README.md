@@ -167,11 +167,24 @@ With `romfs.replace` the image is the base instead of the game's RomFS:
 loose files are composed over it, and whatever they leave reads the image.
 With no loose files the view is just the image.
 
-The resident reads such a range by opening the file through FS's original
-OpenFile on the SD filesystem that HEN qualified at installation, reading,
-and releasing it (`romfs_path_source.cpp`), the calls that ExeFS overrides
-also make inside FS. A view therefore holds no file open, and HEN no file
-session.
+The resident reads such a range through FS's original OpenFile, Read and
+Release on the SD filesystem that HEN qualified at installation
+(`romfs_path_source.cpp`). Loose files and generated metadata still open and
+close on each read. For `romfs.bin` or its numbered parts, the resident can
+retain up to four read-only file objects across reads, keyed by the published
+view's immutable path identity and part number. A concurrent reader that
+cannot acquire the cache immediately uses the ordinary uncached read path.
+There are no additional HEN file sessions. Failed reads evict the cached
+object; a full cache replaces entries in round-robin order. On an open
+failure, the resident may drop idle cached objects and retry once to
+relieve resource pressure.
+
+The cache is drained from a read/size entry on view quiescence, before the
+version region can be reused. Uninstall also requests a permanent drain before removing the
+resident if views remain. If the drain cannot be confirmed, removal stops
+and reads can still use the uncached path. As with other mounted files,
+change an image only after its views have retired. The cache's on-device
+throughput and additional FS file-object cost need measurement.
 
 There is no file count limit. An unread file costs only its range records
 and its name relative to the title's romfs folder in the view region that HEN
