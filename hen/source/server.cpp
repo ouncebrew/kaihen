@@ -1182,6 +1182,7 @@ Result HenServer::requestPluginAction(const HenPluginActionRequest& request) {
         action_.name = process->name;
     }
     action_status_ = {};
+    action_guard_ = ounce::GuardNotice::None;
     action_status_.phase = HenPluginActionPhase_Waiting;
     action_deadline_ = armGetSystemTick() + armNsToTicks(ActionWaitNs);
     return 0;
@@ -1219,6 +1220,9 @@ void HenServer::stepPluginAction() {
 void HenServer::beginPluginAction() {
     PluginLauncher::Request request = {};
     request.name = action_.name;
+    // The queue owns this action, including restoration after a failed
+    // reload. Explicit starts never consume or clear a pending marker.
+    request.automatic = reload_plugin_starting_;
     request.action = static_cast<HenPluginAction>(action_.action);
     request.old_control = INVALID_HANDLE;
     request.handoff_ready = layeredfs_.handoffReady();
@@ -1288,6 +1292,7 @@ void HenServer::finishPluginAction(const PluginLauncher::Outcome& outcome) {
         state = HenPluginOutcome_Stopped;
     }
     action_status_.phase = HenPluginActionPhase_Finished;
+    action_guard_ = outcome.guard;
     action_status_.stage = launcher_.stage();
     action_status_.result = outcome.result;
     action_status_.outcome = state;
@@ -1943,8 +1948,16 @@ void HenServer::recordBootPluginOutcome(const HenPluginName& name) {
             text = "running";
             break;
         }
+    } else if (action_guard_ == ounce::GuardNotice::Pending ||
+               action_guard_ == ounce::GuardNotice::CannotArm) {
+        text = ounce::guardMessage(action_guard_);
     } else if (status.result == KAIHEN_RESULT_PLUGIN_BUSY) {
         text = "not started: a game or program was still being loaded";
+    }
+    char warning[160];
+    if (action_guard_ == ounce::GuardNotice::CannotClear) {
+        std::snprintf(warning, sizeof(warning), "%s; %s", text, ounce::guardMessage(action_guard_));
+        text = warning;
     }
     recordBootPlugin(name.name, text, status.process_id ? 0 : status.stage,
                      status.process_id ? 0 : status.result);

@@ -261,6 +261,7 @@ class HenServer {
     u64 startup_next_attempt_ = 0;
     HenPluginActionRequest action_ = {};
     HenPluginActionStatus action_status_ = {};
+    ounce::GuardNotice action_guard_ = ounce::GuardNotice::None;
     u64 action_deadline_ = 0;
     /// Borrows the members above it.
     HenReloader reloader_;

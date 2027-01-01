@@ -17,3 +17,5 @@ $cxx $flags -I"$nx/include" source/config.cpp tests/config_test.cpp -o build/tes
 build/tests/config
 $cxx $flags -I"$nx/include" tests/plugin_image_test.cpp -o build/tests/plugin_image
 build/tests/plugin_image
+$cxx $flags tests/plugin_guard_test.cpp -o build/tests/plugin_guard
+build/tests/plugin_guard

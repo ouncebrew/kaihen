@@ -155,11 +155,32 @@ plugin is not started.
 
 The loader lists `/kaihen/plugins` and opens only `<name>/<name>.nso`,
 `<name>/toolbox.json` and `<name>/<name>.nsp`, by exact name, and checks
-whether `<name>/flags/manual.flag` exists. Entries whose
+whether `<name>/flags/manual.flag` exists. Automatic startup also uses the
+per-plugin marker described below. Entries whose
 names start with `.` (such as macOS `._name` files and `.DS_Store`) and
 `__MACOSX` are never opened. `layeredfs` is built into HEN, so an old copy is
 never started. Earlier versions stored packages in `/kaihen/plugin-packages`;
 the bootstrap removes that folder.
+
+### Interrupted automatic starts
+
+Automatic starts use an empty `<name>.kaihen-pending` file in the plugin's
+folder. This applies to boot (including the bootstrap fallback), reload and
+restoring plugins after a failed reload. The launcher creates and commits the
+marker just before attempting to start the process. An existing marker or
+a failure to save one skips that plugin. Other eligible plugins can still
+start. Check `plugin-status.txt` at boot or the HEN log for a reload.
+
+A leftover marker means the previous attempt was not confirmed. An interruption
+or a storage error can leave one, so it does not prove a plugin crashed.
+Check the plugin and the SD card first. With HEN stopped, remove only that
+plugin's pending file to allow another automatic attempt. A manual start
+leaves the marker unchanged. The user's `flags/manual.flag` is independent.
+
+A handled return clears the marker, even on an ordinary launch error or
+a readiness timeout. A plugin that misses the deadline may still be running.
+If cleanup fails, the original launch result stands and the launcher reports
+a warning. This guard cannot detect a crash after the launch attempt returns.
 
 ## Starting, stopping and restarting
 

@@ -23,7 +23,8 @@
 #include "../../common/control.h"
 #include "../../libkaihen/source/plugin_startup.h"
 #include "startup.hpp"
-#include "../../common/plugin_folder.hpp"
+#include "../../common/plugin_guard.hpp"
+#include "../../common/plugin_start_marker.hpp"
 #include "../../common/policy_package.hpp"
 #include "../../common/sd_writer.hpp"
 
@@ -47,6 +48,8 @@ enum PluginOutcome : u32 {
     PluginOutcome_NoExecutable,    ///< Not started: its folder has no <name>.nso.
     PluginOutcome_MoveFailed,      ///< Not started: <name>.nso could not be moved into its folder.
     PluginOutcome_BadExecutable,   ///< Not started: <name>.nso is incomplete or not an NSO.
+    PluginOutcome_Pending,         ///< Previous automatic start unconfirmed.
+    PluginOutcome_CannotArm,       ///< Cannot persist the start marker.
     PluginOutcome_LaunchRefused,   ///< Not started: PM could not create its process.
 };
 
@@ -54,6 +57,7 @@ struct LaunchState {
     struct PluginRecord {
         HenPluginName name;
         PluginOutcome outcome;
+        bool marker_warning;
         BootstrapOperation stage;
         Result result;
     };
@@ -560,7 +564,8 @@ static void _launchOne(LaunchState* args, ounce::CompilerTlsScope& tls,
     package.close();
 }
 
-static void _launchRecordPlugin(LaunchState* args, const char* name, PluginOutcome outcome) {
+static void _launchRecordPlugin(LaunchState* args, const char* name, PluginOutcome outcome,
+                                bool marker_warning = false) {
     if (args->plugin_record_count == LaunchState::MaxPluginRecords)
         return;
     LaunchState::PluginRecord& record = args->plugin_records[args->plugin_record_count++];
@@ -568,14 +573,15 @@ static void _launchRecordPlugin(LaunchState* args, const char* name, PluginOutco
     for (size_t index = 0; index < HEN_PLUGIN_NAME_SIZE - 1 && name[index]; index++)
         record.name.name[index] = name[index];
     record.outcome = outcome;
+    record.marker_warning = marker_warning;
     record.stage = args->stage;
     record.result = args->result;
 }
 
 /// Starts /kaihen/plugins/<name>/<name>.nso from <name>.nsp in the same
 /// folder. If the name is too long or the package cannot be written, the
-/// plugin is skipped before anything runs. Any later failure sets
-/// args->result and stops startup.
+/// plugin is skipped before anything runs. A blocked start is also
+/// local to this plugin. Keep the existing policy for actual launch errors.
 static void _launchPlugin(LaunchState* args, ounce::CompilerTlsScope& tls,
                           const SignedPolicy& policy, const char* name) {
     constexpr char Mount[] = "@Sdcard:";
@@ -603,16 +609,29 @@ static void _launchPlugin(LaunchState* args, ounce::CompilerTlsScope& tls,
     }
 
     args->current_outcome = PluginOutcome_Running;
-    _launchOne(args, tls, package_name, true);
+    // The fallback must honour a marker left by HEN, and vice versa.
+    ounce::PluginStartMarker marker{args->input.fs_root_session, name};
+    ounce::GuardNotice guard{};
+    args->result = ounce::guardedPluginStart(true, marker, guard, [&] {
+        _launchOne(args, tls, package_name, true);
+        return args->result;
+    });
+    if (guard == ounce::GuardNotice::Pending || guard == ounce::GuardNotice::CannotArm) {
+        _launchRecordPlugin(args, name, guard == ounce::GuardNotice::Pending
+            ? PluginOutcome_Pending : PluginOutcome_CannotArm);
+        args->result = 0;
+        return;
+    }
+    const bool warning = guard == ounce::GuardNotice::CannotClear;
     if (R_FAILED(args->result) && args->launch_refused) {
         // Nothing of the plugin runs and the gate is back with Loader, so the
         // next plugin can start.
-        _launchRecordPlugin(args, name, PluginOutcome_LaunchRefused);
+        _launchRecordPlugin(args, name, PluginOutcome_LaunchRefused, warning);
         args->result = 0;
         return;
     }
     _launchRecordPlugin(args, name,
-        R_FAILED(args->result) ? PluginOutcome_StartFailed : args->current_outcome);
+        R_FAILED(args->result) ? PluginOutcome_StartFailed : args->current_outcome, warning);
 }
 
 /// Checks that /kaihen/plugins is a directory. `found` is false if it does
@@ -660,6 +679,8 @@ static const char* _launchPluginOutcomeText(PluginOutcome outcome) {
     case PluginOutcome_NoExecutable:    return "not started: no <name>.nso in its folder";
     case PluginOutcome_MoveFailed:      return "not started: its .nso could not be moved into its folder";
     case PluginOutcome_BadExecutable:   return "not started: <name>.nso is incomplete or not an NSO";
+    case PluginOutcome_Pending:        return ounce::guardMessage(ounce::GuardNotice::Pending);
+    case PluginOutcome_CannotArm:      return ounce::guardMessage(ounce::GuardNotice::CannotArm);
     case PluginOutcome_LaunchRefused:   return "not started: the system could not load it";
     }
     return "unknown";
@@ -677,6 +698,8 @@ static void _launchWritePluginStatus(LaunchState* args) {
         out = _launchWriteText(out, end, record.name.name);
         out = _launchWriteText(out, end, ": ");
         out = _launchWriteText(out, end, _launchPluginOutcomeText(record.outcome));
+        if (record.marker_warning)
+            out = _launchWriteText(out, end, "; cannot clear .kaihen-pending");
         if (R_FAILED(record.result) && end - out > 40) {
             out = _launchWriteText(out, end, " (stage ");
             out = _launchWriteHex(out, record.stage);

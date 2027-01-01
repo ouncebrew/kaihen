@@ -22,6 +22,7 @@
 #include "game_arm.hpp"
 #include "sm_proxy.hpp"
 #include "../../common/policy_package.hpp"
+#include "../../common/plugin_guard.hpp"
 
 /// Starts, stops and restarts one plugin at a time, after startup.
 ///
@@ -60,11 +61,13 @@ class PluginLauncher {
         /// True when LayeredFS is Ready.
         bool serves_creport;
         bool creport_setting;
+        bool automatic; ///< Queued startup, never an explicit user action.
     };
 
     struct Outcome {
         Request request;
         Result result;
+        ounce::GuardNotice guard;
         bool stopped;    ///< The old process is gone.
         /// The old process was asked to exit, or is being ended. When
         /// neither this nor stopped is set, it runs as before.

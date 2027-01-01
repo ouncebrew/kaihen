@@ -23,7 +23,7 @@
 #include "log.hpp"
 #include "plugin_image.hpp"
 #include "../../common/code_mount_request.hpp"
-#include "../../common/plugin_folder.hpp"
+#include "../../common/plugin_start_marker.hpp"
 #include "../../common/result.hpp"
 #include "../../common/sd_writer.hpp"
 #include "../../layeredfs/codefs_mount.hpp"
@@ -176,7 +176,14 @@ Result PluginLauncher::run() {
     R_TRY(openProcessManager());
     if (starts) R_TRY(preparePackage());
     if (outcome_.request.old_process) R_TRY(stopOldProcess());
-    if (starts) R_TRY(startNewProcess());
+    if (starts) {
+        ounce::PluginStartMarker marker{fs_root_, outcome_.request.name.name};
+        const Result rc = ounce::guardedPluginStart(outcome_.request.automatic, marker,
+            outcome_.guard, [this] { return startNewProcess(); });
+        if (outcome_.guard != ounce::GuardNotice::None)
+            hen::logWrite("hen plugin %s: %s", marker.name, ounce::guardMessage(outcome_.guard));
+        R_TRY(rc);
+    }
     mark(HenPluginStage_Done);
     return 0;
 }
