@@ -9,10 +9,15 @@ cxx=${CXX:-g++}
 # libnx's HIPC parser reads unaligned fields, as allowed on AArch64. Keep the
 # other ASan/UBSan checks.
 flags="-std=gnu++20 -Wall -Wextra -Werror -Wno-missing-field-initializers -fsanitize=address,undefined -fno-sanitize=alignment -D__SWITCH__ -D__SWITCH2__ -DLIBNX_HOST_TEST_TLS"
+if $cxx --version 2>&1 | grep -qi clang; then
+    flags="$flags -Wno-invalid-constexpr"
+fi
 $cxx $flags -I"$nx/include" -I../libkaihen/include tests/mount_request_test.cpp -o build/tests/mount_request
 build/tests/mount_request
 $cxx $flags -I"$nx/include" -I../libkaihen/include tests/sm_request_test.cpp -o build/tests/sm_request
 build/tests/sm_request
+$cxx $flags -I"$nx/include" tests/policy_package_test.cpp -o build/tests/policy_package
+build/tests/policy_package
 $cxx $flags -I"$nx/include" source/config.cpp tests/config_test.cpp -o build/tests/config
 build/tests/config
 $cxx $flags -I"$nx/include" tests/plugin_image_test.cpp -o build/tests/plugin_image

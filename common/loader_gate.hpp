@@ -15,6 +15,7 @@
  */
 
 #pragma once
+#include "policy_package_cache.hpp"
 #include "result.hpp"
 #include "retained_memory.hpp"
 extern "C" {
@@ -719,9 +720,14 @@ class LoaderGate {
     // armed receipt cookie being overwritten with a real receive result or by
     // the waiting parent moving on from the baseline.
     Result restorePoll(u32 observation_count) {
-        for (u32 attempt = 0; attempt < observation_count; attempt++) {
+        const u64 budget_ns = observation_count > 1
+                                  ? static_cast<u64>(observation_count - 1) * RestorePollSleepNs
+                                  : 0;
+        u64 elapsed_ns = 0;
+        for (u32 attempt = 0;; attempt++) {
+            const u32 trace_offset = attempt < 0x1f ? attempt : 0x1f;
             LoaderSessionView current;
-            markStep(GateStep_RestorePoll + attempt);
+            markStep(GateStep_RestorePoll + trace_offset);
             R_TRY(inspect(current, false));
 
             const u8 receipt = static_cast<u8>(current.receive_result);
@@ -731,7 +737,7 @@ class LoaderGate {
                                       current.parent != restoring_parent_;
             if (receipt_seen || parent_moved) {
                 markStep((receipt_seen ? GateStep_RestoreReceiptSeen
-                                       : GateStep_RestoreParentMoved) + attempt);
+                                       : GateStep_RestoreParentMoved) + trace_offset);
                 const Result rc = svcClearEvent(config_.event_read);
                 if (R_SUCCEEDED(rc)) {
                     restoring_ = false;
@@ -741,9 +747,12 @@ class LoaderGate {
                 return rc;
             }
 
-            if (attempt + 1 < observation_count) {
-                svcSleepThread(RestorePollSleepNs);
+            if (elapsed_ns >= budget_ns) {
+                break;
             }
+            const u64 sleep_ns = restorePollSleepNs(attempt);
+            svcSleepThread(sleep_ns);
+            elapsed_ns += sleep_ns;
         }
         markStep(GateStep_RestoreTimeout);
         return KERNELRESULT(TimedOut);
