@@ -97,7 +97,9 @@ struct KaihenConfigProblems {
  * @brief Applies the settings of an INI text over @p config. Sections and
  *        keys are case-sensitive, as in Atmosphère's files; lines that start
  *        with ';' or '#' are comments, and so is the rest of a line after a
- *        ';' that follows a space. Unknown sections and keys are ignored.
+ *        ';' that follows a space. A leading UTF-8 BOM is accepted.
+ *        Unknown sections and keys are ignored; a malformed section
+ *        heading also ends the preceding section.
  */
 void parseKaihenConfig(const char* text, size_t size, KaihenConfig* config,
                        KaihenConfigProblems* problems);

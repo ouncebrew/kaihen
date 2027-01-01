@@ -176,7 +176,10 @@ void parseKaihenConfig(const char* text, size_t size, KaihenConfig* config,
     // The current section's game settings, when it is a usable game section.
     KaihenGameSettings* game = nullptr;
     bool game_section = false;
-    size_t position = 0;
+    // A UTF-8 BOM is commonly written by PC text editors. It is not part
+    // of the INI grammar; consume it only at the beginning of the file.
+    size_t position = size >= 3 && memcmp(text, "\xef\xbb\xbf", 3) == 0
+                          ? 3 : 0;
     while (position < size) {
         size_t end = position;
         while (end < size && text[end] != '\n') {
@@ -196,6 +199,11 @@ void parseKaihenConfig(const char* text, size_t size, KaihenConfig* config,
                 if (game_section && !game)
                     problems->ignored_game_sections++;
             } else {
+                // Do not let keys after an invalid heading change settings
+                // belonging to the preceding section.
+                section = {"", 0};
+                game_section = false;
+                game = nullptr;
                 problems->malformed_lines++;
             }
             continue;

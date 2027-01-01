@@ -104,6 +104,59 @@ void testProblemsKeepDefaults() {
     assert(problems.invalid_values == 2 && problems.malformed_lines == 2);
 }
 
+// A UTF-8 BOM from a text editor is not part of the first section name.
+void testUtf8Bom() {
+    KaihenConfigProblems problems;
+    const auto config = parse(
+        "\xef\xbb\xbf[log]\r\n"
+        "sd = 1\r\n", &problems);
+    assert(config.log_sd);
+    assert(!problems.malformed_lines && !problems.invalid_values);
+
+    // A BOM-only file is empty. A partial BOM is not silently discarded.
+    problems = {};
+    auto empty = parse("\xef\xbb\xbf", &problems);
+    assert(!empty.log_sd && !problems.malformed_lines);
+    problems = {};
+    parse("\xef\xbb", &problems);
+    assert(problems.malformed_lines == 1);
+
+    // The parser receives a byte count and does not require a terminator.
+    const char raw[] = {char(0xef), char(0xbb), char(0xbf), '[', 'l', 'o',
+                        'g', ']', '\n', 's', 'd', '=', '1'};
+    problems = {};
+    KaihenConfig bounded;
+    parseKaihenConfig(raw, sizeof(raw), &bounded, &problems);
+    assert(bounded.log_sd && !problems.malformed_lines);
+}
+
+// A malformed heading starts an unusable section. Its settings must not
+// accidentally apply to the previously active global or per-game section.
+void testMalformedSectionScope() {
+    KaihenConfigProblems problems;
+    const auto config = parse(
+        "[log]\n"
+        "sd = 1\n"
+        "[unclosed\n"
+        "sd = 0\n"
+        "[layeredfs]\n"
+        "enabled = 0\n"
+        "[broken\n"
+        "enabled = 1\n"
+        "[game.0400123456789000]\n"
+        "attach = 0\n"
+        "[another broken heading\n"
+        "attach = 1\n"
+        "[modules]\n"
+        "attach = 0\n", &problems);
+    assert(config.log_sd);
+    assert(!config.layeredfs_enabled);
+    assert(config.game_count == 1);
+    assert(config.games[0].has_attach && !config.games[0].attach);
+    assert(!config.modules_attach);
+    assert(problems.malformed_lines == 3 && !problems.invalid_values);
+}
+
 void testLastValueWins() {
     KaihenConfigProblems problems;
     const KaihenConfig config = parse(
@@ -170,6 +223,8 @@ int main() {
     testSectionsScopeKeys();
     testProblemsKeepDefaults();
     testLastValueWins();
+    testUtf8Bom();
+    testMalformedSectionScope();
     testModulesAndGames();
     return 0;
 }
