@@ -24,6 +24,9 @@ namespace LayeredFs {
 /// CodeFS object's main.npdm. Loader's checks of such a file come out as
 /// they do for the native one, and the program gets the same access. Only
 /// the fields before them can differ, such as the main thread's stack size.
+/// This gates the exefs view only. The FS access in a main.npdm is read
+/// separately (register_override_capture.hpp) and is not decided by this
+/// check.
 bool sameSignedCodeFsPolicy(void* filesystem, void* other_filesystem,
                             const char* other_path,
                             const CodeFsFileMethods& methods);

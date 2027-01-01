@@ -70,6 +70,10 @@ Result checkHookBytes(Service* ro, Handle process, u64 text_base,
         R_TRY(matches(hook.target, hook.original));
     for (const FsContinuationHook& hook : plan.open_hooks)
         R_TRY(matches(hook.target, hook.original));
+    // Not the RegisterProgram hook: its target may be an address derived
+    // from the other build, and a mismatch there must leave the image
+    // qualified and the hook uninstalled rather than reject the image.
+    // installHooks checks it against the whole signature instead.
     return 0;
 }
 

@@ -26,6 +26,14 @@ struct OpenHooks {
     bool entry_may_be_visible;
 };
 
+/// The fsp-pr RegisterProgram hook: two gateway halves, its continuation,
+/// then its entry branch.
+struct RegisterProgramHooks {
+    OuncehenCodePatch patches[4];
+    unsigned count;
+    bool entry_may_be_visible;
+};
+
 struct HandoffHook {
     OuncehenCodePatch patches[4];
     unsigned count;
@@ -86,6 +94,20 @@ Result installOpenHooks(Service* ro, Handle fs_process, const FsPlan& plan,
 /// Restores the four successful-open/release entry branches. Staging spans
 /// remain until the FS workers are quiescent.
 Result removeOpenEntryHooks(Service* ro, OpenHooks* hooks);
+
+// Stages the RegisterProgram gateway pair and publishes its entry branch.
+// A plan whose image has no RegisterProgram hook installs nothing and
+// succeeds: the hook is not required for LayeredFS to run, so a missing
+// hook must never fail an installation.
+Result installRegisterProgramHook(Service* ro, Handle fs_process,
+                                  const FsPlan& plan, u64 fs_text_base,
+                                  u64 register_entry,
+                                  RegisterProgramHooks* hooks);
+
+/// Restores the RegisterProgram entry branch. Its staging spans remain until
+/// the FS workers are quiescent.
+Result removeRegisterProgramEntryHook(Service* ro,
+                                      RegisterProgramHooks* hooks);
 
 /// Verifies the plan's optional IFileSystemProxy::ProcessMessage signature,
 /// stages its gateway and continuation, and publishes the entry branch.

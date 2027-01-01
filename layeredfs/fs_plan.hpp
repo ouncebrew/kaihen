@@ -55,6 +55,26 @@ struct FsSignatureHook {
     }
 };
 
+/// The fsp-pr RegisterProgram hook, with the bytes that identify its
+/// target. Its displaced word cannot identify the function on its own: 46
+/// functions in the exFAT image open with the same prologue, and hooking the
+/// wrong one would read another function's registers as ACI0 and ACID
+/// pointers. The signature spans RegisterProgram's first instructions, none
+/// of which carries a PC-relative operand, so it reads the same wherever the
+/// function sits and is shared by both plans; it occurs exactly once in each
+/// image. HEN installs nothing unless it matches the live image, which is
+/// what lets a plan carry an address derived from the other build rather
+/// than read out of its own.
+struct FsRegisterHook {
+    FsContinuationHook hook;
+    u8 signature[72];
+    u32 signature_size;
+    /// Bytes from the signature's start to the hook's target. The signature
+    /// starts at the function's first instruction and the hook displaces the
+    /// second, so this is four.
+    u32 patch_offset;
+};
+
 /// A thunk that lets a resident call a hooked method's original code.
 struct FsCallableOriginal {
     u64 entry;
@@ -121,6 +141,13 @@ struct FsPlan {
     /// OpenCurrent, OpenProgram, OpenIndexed, then the storage's final
     /// release.
     FsContinuationHook open_hooks[FsOpenHookCount];
+    /// fsp-pr RegisterProgram, which PM calls once per process launch with
+    /// that program's ACI0 and ACID. The resident replaces them with the FS
+    /// access read from that title's main.npdm when its code was mounted,
+    /// where there is one (register_override_capture.hpp). A plan whose image
+    /// has not been mapped leaves target zero and installs nothing.
+    FsRegisterHook register_program_hook;
+
     /// Optional IFileSystemProxy::ProcessMessage hook for multi-core plugin
     /// session handoff. Leaves hook.target zero when unmapped for this build.
     FsSignatureHook handoff_hook;

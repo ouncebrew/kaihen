@@ -6,7 +6,7 @@ LIBOUNCE_NX ?= ../../../../api_reimplement/libounce-nx/nx
 include $(LIBOUNCE_NX)/switch2_cpu.mk
 # The built-in resident's code pages. HEN's heap layout (BuiltinCodeSize in
 # ../hen/source/layeredfs_heap_layout.hpp) must reserve the same size.
-BUILTIN_CODE_SIZE := 0x9000
+BUILTIN_CODE_SIZE := 0xa000
 A64_RESIDENT_FLAGS := $(SWITCH2_CPU) -mtp=soft -std=gnu++20 -O2 \
     -Wall -Wextra -Werror -MMD -MP -ffreestanding -fno-builtin \
     -fno-exceptions -fno-rtti -fPIE -mbranch-protection=bti \
@@ -40,6 +40,8 @@ all: build/codefs-view-test build/codefs-scan-test \
      build/resident-package-test build/tail-image-test \
      build/storage-identity-test \
      build/storage-bindings-test \
+     build/npdm-fs-access-test \
+     build/register-override-test \
      build/handoff-broker-test
 
 build:
@@ -301,6 +303,21 @@ build/storage-bindings-test: storage_bindings.cpp storage_bindings_test.cpp \
                              storage_bindings.hpp resident_adapter.hpp | build
 	$(CXX) $(CXXFLAGS) storage_bindings.cpp storage_bindings_test.cpp -o $@
 
+build/npdm-fs-access-test: npdm_fs_access.cpp npdm_fs_access_test.cpp \
+                           npdm_fs_access.hpp | build
+	$(CXX) $(CXXFLAGS) npdm_fs_access.cpp npdm_fs_access_test.cpp -o $@
+
+build/register-override-test: register_override.cpp \
+                              register_override_stage.cpp \
+                              register_override_capture.cpp \
+                              register_override_test.cpp npdm_fs_access.cpp \
+                              npdm_fs_access.hpp register_override.hpp \
+                              register_override_stage.hpp \
+                              register_override_capture.hpp | build
+	$(CXX) $(CXXFLAGS) register_override.cpp register_override_stage.cpp \
+	    register_override_capture.cpp npdm_fs_access.cpp \
+	    register_override_test.cpp -o $@
+
 build/handoff-broker-test: handoff_broker.cpp handoff_broker_test.cpp \
                            handoff_broker.hpp resident_adapter.hpp | build
 	$(CXX) $(CXXFLAGS) handoff_broker.cpp handoff_broker_test.cpp -o $@
@@ -332,6 +349,8 @@ test: all
 	./build/tail-image-test
 	./build/storage-identity-test
 	./build/storage-bindings-test
+	./build/npdm-fs-access-test
+	./build/register-override-test
 	./build/handoff-broker-test
 
 # The built-in resident has BUILTIN_CODE_SIZE code pages and is installed by
@@ -378,6 +397,11 @@ build/builtin-resident.elf: build/builtin-resident-header.o \
                             build/builtin-overlay_map.o \
                             build/builtin-storage_identity.o \
                             build/builtin-storage_bindings.o \
+                            build/builtin-register_program_runtime.o \
+                            build/builtin-register_override.o \
+                            build/builtin-register_override_capture.o \
+                            build/builtin-register_override_stage.o \
+                            build/builtin-npdm_fs_access.o \
                             build/romfs-mount-bindings.a64.o \
                             build/codefs-view.a64.o build/codefs-scan.a64.o \
                             build/codefs-identity.a64.o \

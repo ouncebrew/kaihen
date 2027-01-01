@@ -53,6 +53,7 @@ enum class ResidentEntry : std::uint32_t {
     CodeFsFileRead,
     CodeFsFileSize,
     CodeFsFileRelease,
+    RegisterProgram,
     HandoffProcessMessage,
     Count,
 };
@@ -88,6 +89,8 @@ enum class ResidentSlot : std::uint32_t {
     FsBlockAllocate,
     FsBlockRelease,
     FsBlockManager,
+    RegisterProgramContinuation,
+    RegisterOverrideTable,
     HandoffOriginal,
     Count,
 };
