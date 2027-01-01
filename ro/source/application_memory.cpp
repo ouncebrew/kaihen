@@ -192,8 +192,21 @@ void closeCopiedHandles(const HipcParsedRequest& request) {
 
 } // namespace
 
+bool roIsGetApplicationProcessRequest(void* message) {
+    const HipcParsedRequest request = hipcParseRequest(message);
+    if (request.meta.type != CmifCommandType_Request &&
+        request.meta.type != CmifCommandType_RequestWithContext)
+        return false;
+    const CmifInHeader* header = roGetRequestHeader(message, request, 0);
+    return header && header->magic == CMIF_IN_HEADER_MAGIC &&
+           header->command_id == KaihenRoMemoryCommand_GetApplicationProcess;
+}
+
 bool roServeApplicationMemory(void* message, const RoSession* clients, u32 num_clients) {
     const HipcParsedRequest request = hipcParseRequest(message);
+    if (request.meta.type != CmifCommandType_Request &&
+        request.meta.type != CmifCommandType_RequestWithContext)
+        return false;
     const CmifInHeader* header = roGetRequestHeader(message, request, 0);
     if (!header || header->magic != CMIF_IN_HEADER_MAGIC || !isMemoryCommand(header->command_id))
         return false;

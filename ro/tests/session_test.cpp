@@ -204,7 +204,7 @@ static void request(u32 words[64], u32 cmd_id, u32 num_data_words, u32 special, 
 }
 
 int main(void) {
-    RoSession sessions[2] = {0};
+    RoSession sessions[2] = {};
     u32 words[64];
 
     request(words, RoCmd_Initialize, 10, 3, 42);

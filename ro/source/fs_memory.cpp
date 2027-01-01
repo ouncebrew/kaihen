@@ -63,8 +63,8 @@ struct CodeMappingRecord {
     OuncehenFsCodeMapping mapping;
 };
 
-// RO serves these sessions on one thread. Records remain here until an
-// explicit unpatch or successful cleanup when their session closes.
+// RO serves ro:dmnt sessions on one dedicated thread. Records remain here until
+// an explicit unpatch or successful cleanup when their session closes.
 PatchRecord* g_patches = nullptr;
 CodeMappingRecord* g_code_mappings = nullptr;
 

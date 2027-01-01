@@ -27,11 +27,21 @@ extern "C" {
 #include "switch/sf/cmif.h"
 #include "code_write.h"
 #include "control.h"
+#include "ro_lock.hpp"
 #include "session.h"
 
 namespace {
 
 constexpr u64 PageMask = 0xfff;
+
+// Leaf lock protecting RoSession::{process_id, process_handle, attached}
+// mutations on ldr:ro against ro:dmnt GetApplicationProcess lookup + reply.
+// Never held across blocking IPC or nested with any other lock.
+ro::Lock g_clients_lock;
+
+// Leaf lock protecting g_ro_diagnostics between ldr:ro writers and ro:dmnt
+// accepted-session increments / RoDiagnosticsCommand snapshots.
+ro::Lock g_diagnostics_lock;
 
 RoDiagnostics g_ro_diagnostics = {};
 
@@ -50,20 +60,22 @@ struct CommandReply {
 
 void recordRequest(const RoSession* session, void* base) {
     const HipcParsedRequest request = hipcParseRequest(base);
+    u32 command_id = UINT32_MAX;
+    const u8* end = reinterpret_cast<const u8*>(request.data.data_words + request.meta.num_data_words);
+    const auto* header = static_cast<const CmifInHeader*>(cmifGetAlignedDataStart(request.data.data_words, base));
+    if (end <= static_cast<const u8*>(base) + 0x100 && reinterpret_cast<const u8*>(header + 1) <= end &&
+        header->magic == CMIF_IN_HEADER_MAGIC)
+        command_id = header->command_id;
+
+    ro::ScopedLock guard(g_diagnostics_lock);
     g_ro_diagnostics.ldr_requests++;
     g_ro_diagnostics.last_port = session->port_index;
     g_ro_diagnostics.last_type = request.meta.type;
     g_ro_diagnostics.last_data_words = request.meta.num_data_words;
     g_ro_diagnostics.last_copy_handles = request.meta.num_copy_handles;
     g_ro_diagnostics.last_move_handles = request.meta.num_move_handles;
-    g_ro_diagnostics.last_command = UINT32_MAX;
+    g_ro_diagnostics.last_command = command_id;
     std::memcpy(g_ro_diagnostics.last_request, base, sizeof(g_ro_diagnostics.last_request));
-
-    const u8* end = reinterpret_cast<const u8*>(request.data.data_words + request.meta.num_data_words);
-    const auto* header = static_cast<const CmifInHeader*>(cmifGetAlignedDataStart(request.data.data_words, base));
-    if (end <= static_cast<const u8*>(base) + 0x100 && reinterpret_cast<const u8*>(header + 1) <= end &&
-        header->magic == CMIF_IN_HEADER_MAGIC)
-        g_ro_diagnostics.last_command = header->command_id;
 }
 
 /// Closes the handles that a request carried. Ownership comes from the HIPC
@@ -121,9 +133,12 @@ Result bindProcess(RoSession* sessions, u32 num_sessions, u32 index, const RoReq
         return rc;
     }
 
-    s->process_id = pid;
-    s->process_handle = request.process;
-    s->attached = attach;
+    {
+        ro::ScopedLock guard(g_clients_lock);
+        s->process_id = pid;
+        s->process_handle = request.process;
+        s->attached = attach;
+    }
     return 0;
 }
 
@@ -572,7 +587,16 @@ void writeCommandReply(void* base, Result rc, const CommandReply& reply) {
 
 } // namespace
 
+void roLockClients() {
+    g_clients_lock.lock();
+}
+
+void roUnlockClients() {
+    g_clients_lock.unlock();
+}
+
 void roRecordAcceptedSession(u32 port_index) {
+    ro::ScopedLock guard(g_diagnostics_lock);
     if (port_index == 0)
         g_ro_diagnostics.accepted_ldr_set1++;
     else if (port_index == 1)
@@ -582,6 +606,7 @@ void roRecordAcceptedSession(u32 port_index) {
 }
 
 void roRecordImageRejection(const void* header, u64 image_size, u64 bss_size) {
+    ro::ScopedLock guard(g_diagnostics_lock);
     g_ro_diagnostics.image_rejections++;
     g_ro_diagnostics.last_image_size = image_size;
     g_ro_diagnostics.last_bss_size = bss_size;
@@ -589,6 +614,7 @@ void roRecordImageRejection(const void* header, u64 image_size, u64 bss_size) {
 }
 
 RoDiagnostics roGetDiagnostics() {
+    ro::ScopedLock guard(g_diagnostics_lock);
     return g_ro_diagnostics;
 }
 
@@ -615,15 +641,24 @@ Result roSessionClose(RoSession* s) {
         }
     }
     if (R_FAILED(last_failure)) {
+        ro::ScopedLock guard(g_diagnostics_lock);
         g_ro_diagnostics.cleanup_failures++;
         g_ro_diagnostics.last_cleanup_result = last_failure;
     }
 
-    if (s->process_handle)
-        svcCloseHandle(s->process_handle);
-    s->process_handle = 0;
-    s->process_id = 0;
-    s->attached = false;
+    // Clear the handle under g_clients_lock before closing it so any
+    // concurrent ro:dmnt GetApplicationProcess lookup + SendReply has finished
+    // copying it before the kernel invalidates the handle.
+    Handle process_handle = 0;
+    {
+        ro::ScopedLock guard(g_clients_lock);
+        process_handle = s->process_handle;
+        s->process_handle = 0;
+        s->process_id = 0;
+        s->attached = false;
+    }
+    if (process_handle)
+        svcCloseHandle(process_handle);
 
     // As in stock RO's teardown, loaded NROs stay mapped: the process may
     // still be running them.
@@ -659,17 +694,28 @@ Handle roDispatch(RoSession* sessions, u32 num_sessions, u32 index, void* base) 
     if (parsed != RoParse::Accepted) {
         const Result rc = parsed == RoParse::UnknownCommand
             ? Result(KAIHEN_RESULT_UNKNOWN_COMMAND) : RoResult_BadRequest;
-        g_ro_diagnostics.rejected_requests++;
-        g_ro_diagnostics.last_result = rc;
+        {
+            ro::ScopedLock guard(g_diagnostics_lock);
+            g_ro_diagnostics.rejected_requests++;
+            g_ro_diagnostics.last_result = rc;
+        }
         closeRequestHandles(base);
         roWriteReply(base, rc, 0, false);
         return INVALID_HANDLE;
     }
 
-    g_ro_diagnostics.parsed_requests++;
+    {
+        ro::ScopedLock guard(g_diagnostics_lock);
+        g_ro_diagnostics.parsed_requests++;
+    }
+    // No RO lock is held across runCommand (critical for RoCmd_GetHomebrewSession
+    // and RoCmd_ProvisionHenControl, which synchronously call HenServer).
     CommandReply reply;
     const Result rc = runCommand(sessions, num_sessions, index, request, &reply);
-    g_ro_diagnostics.last_result = rc;
+    {
+        ro::ScopedLock guard(g_diagnostics_lock);
+        g_ro_diagnostics.last_result = rc;
+    }
     writeCommandReply(base, rc, reply);
     return reply.handle;
 }
