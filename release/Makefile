@@ -18,6 +18,7 @@
 #     switch/ounceshell/ounceshell.nro
 #                                OunceShell, the VitaShell port, in the folder
 #                                that holds its settings
+#     switch/hpak.nro            hpak, the package manager
 #   bootstrap.bin                the same bootstrap; the host reads it during
 #                                acquisition
 #   licenses/                    the licenses of everything above
@@ -25,7 +26,8 @@
 # The Dockerfile runs this with RELEASE=1 and sets the sources and commits:
 #   make -f release/Makefile RELEASE_ZIP=FILE \
 #       HBLOADER_URL=... HBLOADER_COMMIT=... HBMENU_URL=... HBMENU_COMMIT=... \
-#       OUNCESHELL_URL=... OUNCESHELL_COMMIT=... VERSION=...
+#       OUNCESHELL_URL=... OUNCESHELL_COMMIT=... \
+#       HPAK_VERSION=... HPAK_SHA256=... VERSION=...
 # VERSION is the release's version, for kaihen/system.json and creport's
 # reports.
 DEVKITPRO ?= /opt/devkitpro
@@ -35,6 +37,7 @@ DEPS := build/release
 HBLOADER := $(DEPS)/nx-hbloader
 HBMENU := $(DEPS)/nx-hbmenu
 OUNCESHELL := $(DEPS)/ounceshell
+HPAK := $(DEPS)/hpak-$(HPAK_VERSION).nro
 STAGE := $(DEPS)/zip
 LICENSES := $(STAGE)/licenses
 # The shared libraries that hbloader looks for in sdmc:/kaihen/lib when a
@@ -119,6 +122,14 @@ $(OUNCESHELL)/build/switch2/ounceshell.nro:
 	$(call checkout,$(OUNCESHELL),$(OUNCESHELL_URL),$(OUNCESHELL_COMMIT))
 	$(MAKE) -C $(OUNCESHELL) -f switch2/Makefile
 
+# hpak is its own release's NRO, checked against the SHA-256 that the Dockerfile pins.
+$(HPAK):
+	mkdir -p $(DEPS)
+	curl -fL --retry 3 -o $@.part \
+	    https://github.com/ouncebrew/hpak/releases/download/$(HPAK_VERSION)/hpak.nro
+	echo "$(HPAK_SHA256)  $@.part" | sha256sum -c -
+	mv $@.part $@
+
 # The zip has three parts:
 #   sdcard/        goes to the SD card as it is: the host copies it whole.
 #                  The host also reads kaihen/bin/ro/main during acquisition,
@@ -128,7 +139,7 @@ $(OUNCESHELL)/build/switch2/ounceshell.nro:
 #   licenses/      the licenses of everything in the zip.
 # stage: the zip's contents in $(STAGE) (make sdout copies them onto the card's layout).
 stage: kaihen $(HBLOADER)/build/clean/main \
-        $(HBMENU)/build/nro/nro/hbmenu.nro $(OUNCESHELL)/build/switch2/ounceshell.nro
+        $(HBMENU)/build/nro/nro/hbmenu.nro $(OUNCESHELL)/build/switch2/ounceshell.nro $(HPAK)
 	rm -rf $(STAGE)
 	mkdir -p $(STAGE)/sdcard/kaihen/bin/ro $(STAGE)/sdcard/kaihen/bin/hen \
 		$(STAGE)/sdcard/kaihen/bin/game $(STAGE)/sdcard/kaihen/bin/attach \
@@ -145,6 +156,7 @@ stage: kaihen $(HBLOADER)/build/clean/main \
 	cp $(SHARED_LIBRARIES) $(STAGE)/sdcard/kaihen/lib/
 	sh release/system-manifest.sh "$(VERSION)" $(STAGE)/sdcard $(SYSTEM_COMPONENTS)
 	cp $(OUNCESHELL)/build/switch2/ounceshell.nro $(STAGE)/sdcard/switch/ounceshell/
+	cp $(HPAK) $(STAGE)/sdcard/switch/hpak.nro
 	$(copy_licenses)
 
 $(RELEASE_ZIP): stage

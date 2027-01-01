@@ -1,0 +1,116 @@
+name: Bug report
+description: Something crashes, doesn't start, or doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before reporting, please check that:
+        1. You use the latest [release](https://github.com/ouncebrew/kaihen/releases/latest), with everything in its `sdcard` folder copied to the SD card.
+        2. It still happens after a full restart of the console (not sleep mode).
+        3. It still happens with every other plugin moved out of `/kaihen/plugins`. If it doesn't, put them back one at a time to find the one that causes it.
+        4. If one plugin or app causes it, its own developer is the one to tell.
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Checked first
+      options:
+        - label: I did all of the above, and searched the existing issues.
+          required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What you see, what you expected, and any error code. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      placeholder: |
+        1. Start kaiHEN with ...
+        2. Open ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Which kaiHEN build?
+      options:
+        - Official release
+        - Built from this repository
+        - A fork or a build from someone else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: kaiHEN version
+      description: In `/kaihen/system.json` on the SD card. For your own build or a fork, also the commit or a link.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: entry
+    attributes:
+      label: How do you start kaiHEN?
+      description: The autoloader or entry point, and its version.
+      placeholder: ns2jb with SmileBASIC 4, Civ-Autoloader 1.6.1, ...
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Console firmware
+      placeholder: 23.0.1
+    validations:
+      required: true
+  - type: textarea
+    id: plugins
+    attributes:
+      label: Plugins
+      description: Every folder in `/kaihen/plugins`, with its version. Write "none" if it is empty.
+      placeholder: |
+        nx-ovlloader 2.1.0
+        sys-haze 1.0.0
+    validations:
+      required: true
+  - type: textarea
+    id: alone
+    attributes:
+      label: Without the other plugins
+      description: Does it still happen without them? If not, which one causes it?
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: plugin-status.txt
+      description: The contents of `/kaihen/plugin-status.txt`, from a start where it went wrong.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Other logs
+      description: |
+        Drag the files in here:
+        - `/kaihen/hen-log.txt`: set `sd = 1` under `[log]` in `/kaihen/config/kaihen.ini`, then restart kaiHEN and make it happen again.
+        - `/kaihen/layeredfs/status.txt`, for problems with mods.
+        - `/kaihen/hen-reload.txt`, for problems with reloading kaiHEN.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: When it last worked and what changed since, the SD card's format (exFAT or FAT32), mods, docked or handheld, ...

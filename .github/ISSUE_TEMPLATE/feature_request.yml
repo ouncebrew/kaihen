@@ -1,0 +1,22 @@
+name: Feature request
+description: An idea for kaiHEN.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should kaiHEN do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What is it for?
+      description: What you can't do now, or what it would make easier.
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Other ways to do it, examples, or whether you can work on it yourself.

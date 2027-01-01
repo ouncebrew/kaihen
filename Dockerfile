@@ -5,7 +5,7 @@
 #         out/bootstrap.bin, out/libkaihen/
 #   docker build --build-arg RELEASE=1 --output out .
 #     ->  out/kaiHEN.zip, with nx-hbloader, nx-hbmenu and OunceShell at the
-#         commits below (release/Makefile)
+#         commits below, and hpak's release (release/Makefile)
 #   docker build --target build -t kaihen-build .   (the build environment)
 # DEVKIT_IMAGE is the devkit's image: build it from the devkit repository, tagged
 # ounce-devkit, or name another with --build-arg DEVKIT_IMAGE=...
@@ -20,6 +20,8 @@ ARG HBMENU_URL=https://github.com/ouncebrew/ounce-hbmenu.git
 ARG HBMENU_COMMIT=b28851eac351bc5f41424a384de0c1daca33c3b7
 ARG OUNCESHELL_URL=https://github.com/kurumuz/ounceshell.git
 ARG OUNCESHELL_COMMIT=b2655caf6f8e48084bde84f18c28f834358f8286
+ARG HPAK_VERSION=1.0.3
+ARG HPAK_SHA256=bde88194585a79b5a98ff0b77087045d66fc68b8fa8a31cd600eabcf5109c0aa
 COPY . /src
 WORKDIR /src
 RUN make -j"$(nproc)" VERSION="$VERSION" \

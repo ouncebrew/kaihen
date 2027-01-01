@@ -72,8 +72,8 @@ make sdout [BASE_ZIP=path/to/kaiHEN.zip]
 ```
 
 writes `sdout/`, everything a console needs laid out as the SD card's root:
-kaiHEN's own binaries and nx-hbloader built here, and nx-hbmenu, OunceShell, the
-shared libraries (`kaihen/lib/`), `kaihen/system.json` and the licenses
+kaiHEN's own binaries and nx-hbloader built here, and nx-hbmenu, OunceShell,
+hpak, the shared libraries (`kaihen/lib/`), `kaihen/system.json` and the licenses
 (`kaihen/licenses/`) from a kaiHEN release zip, downloaded once from `BASE_URL`
 (release `BASE_VERSION`) unless `BASE_ZIP` names a local one.
 
@@ -96,13 +96,28 @@ nx-hbmenu (`sdcard/hbmenu.nro`), RO, kaiHEN and nx-hbloader
 `sdcard/kaihen/bin/game/main`), the attach module
 (`sdcard/kaihen/bin/attach/subsdk`), the creport replacement
 (`sdcard/kaihen/bin/creport/rtld`), OunceShell
-(`sdcard/switch/ounceshell/ounceshell.nro`, a file manager with an FTP server), and the
-shared libraries of dynamically linked programs from the devkit's packages
-(`sdcard/kaihen/lib/`), all built at the commits that the Dockerfile names.
+(`sdcard/switch/ounceshell/ounceshell.nro`, a file manager with an FTP server),
+hpak (`sdcard/switch/hpak.nro`), and the shared libraries of dynamically linked
+programs from the devkit's packages (`sdcard/kaihen/lib/`), all at the commits
+and versions that the Dockerfile names.
 The acquisition tool also reads RO from there during startup. It reads
 `bootstrap.bin` itself; `sdcard/kaihen/bootstrap.bin` is the same file, for
 loaders that start kaiHEN from the card (Civ-Autoloader). `licenses/` has the
 licenses of everything in the zip.
+
+### Releasing
+
+On GitHub: Actions, Release, Run workflow. It builds the branch and drafts the
+release with the zip, libkaihen's package and the notes; look it over, edit the
+notes and publish it. The version is the one typed in, or the next one when left
+empty. Nothing is attached by hand, so a release always has what its commit
+builds. Once it is published, `BASE_VERSION` in the `Makefile` is set to it.
+
+`gh attestation verify kaiHEN-VERSION.zip --repo ouncebrew/kaihen` checks that a
+zip was built there, and from which commit. Pull requests and `main` are built
+too, as test builds to download from the run.
+
+### Host tests
 
 The host tests, `sh hen/test.sh` and `sh ro/test.sh`,
 build with the host compiler and read libounce's headers from
