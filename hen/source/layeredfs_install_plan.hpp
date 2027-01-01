@@ -26,6 +26,7 @@
 #include "../../layeredfs/codefs_hooks.hpp"
 #include "../../layeredfs/fs_sd_capture.hpp"
 #include "../../layeredfs/romfs_image.hpp"
+#include "../../layeredfs/version_arena.hpp"
 #include "layeredfs_trigger.hpp"
 #include "layeredfs_service_catalog.hpp"
 #include "../../common/hen_reload.h"
@@ -141,23 +142,70 @@ class LayeredFsInstallation {
     /// Writes a view's metadata cache file (LayeredFsMetadataCacheDirectory).
     Result writeMetadataCache(const char* sd_path, const u8* bytes,
                               size_t size);
-    /// Deletes an unpublished snapshot and its cache file.
+    /// Deletes an unpublished snapshot, releases its arena extent, and deletes
+    /// its cache file.
     void discardSnapshot(LayeredFsSnapshot* snapshot);
-    u64 nextVersionAddress() const;
+    /// Allocates a page-aligned snapshot extent from the FS heap version
+    /// region, leaving at least min_free_after bytes free. Persistent system
+    /// applet views allocate from the low end; transient game views allocate
+    /// from the high end.
+    bool allocateSnapshotExtent(size_t bytes, bool persistent,
+                                u64 min_free_after,
+                                u64* out_address, u64* out_aligned_size);
+    /// Returns a monotonically increasing generation ID for snapshot metadata
+    /// cache filenames so live reloads never overwrite or delete an active
+    /// view's cache file.
+    u64 nextCacheId() { return ++next_cache_id_; }
+    /// Remaining free bytes in the FS heap version region.
+    u64 remainingVersionBytes() const;
+    /// Scans /kaihen/contents/ on SD for 16-hex directories matching Switch 2
+    /// 10xx system applets.
+    Result listSystemModFolders(u64* out_ids, size_t capacity,
+                                size_t* out_count);
     /// The address of one of the built-in resident's entries in FS.
     u64 residentEntry(LayeredFs::ResidentEntry entry) const;
-    /// Takes ownership of snapshot, retains its file objects, stages one
-    /// immutable view and asks an FS worker to publish it. The base storage
-    /// triggers the resident mailbox.
+    /// Takes ownership of snapshot, stages one immutable view and asks an FS
+    /// worker to publish it. The base storage triggers the resident mailbox.
     Result publishLooseSnapshot(Handle storage, s64 pointer_offset,
                                 s64 data_offset, FsStorage* base,
                                 LayeredFsSnapshot* snapshot);
+    /// Stages and publishes a persistent system applet view. Replaces any
+    /// prior persistent view for the same program_id without dropping other
+    /// active views.
+    Result publishPersistentSnapshot(Handle storage, s64 pointer_offset,
+                                     s64 data_offset, FsStorage* base,
+                                     LayeredFsSnapshot* snapshot);
+    /// Removes a single persistent system applet view while preserving all
+    /// other active views.
+    Result removePersistentView(Handle storage, s64 pointer_offset,
+                                s64 data_offset, u64 program_id);
     /// Withdraws all views after their application has exited. Returns a
     /// transient busy result while an FS storage or hooked read is still live.
     Result retireLooseSnapshots(Handle storage, s64 pointer_offset,
                                 s64 data_offset);
+    /// Retires exited game views: uses the full arena reset when no persistent
+    /// or retired views exist, or publishes an updated table preserving
+    /// persistent system applet views and reclaims unreferenced extents.
+    Result retireGameSnapshots(Handle storage, s64 pointer_offset,
+                               s64 data_offset);
+    /// Reclaims retired snapshots and overlay tables once FS has no in-flight
+    /// RomFS hook entries and no live non-applet StorageBinding references them.
+    Result reclaimRetiredVersions(Handle storage, s64 pointer_offset,
+                                  s64 data_offset);
+    bool hasPersistentViews() const { return persistent_versions_ != nullptr; }
+    size_t persistentViewCount() const;
+    bool hasPersistentView(u64 program_id) const;
+    bool hasRetiredWork() const {
+        return retired_versions_ != nullptr || retired_extents_ != nullptr;
+    }
 
   private:
+    struct RetiredExtent {
+        u64 address = 0;
+        u64 size = 0;
+        RetiredExtent* next = nullptr;
+    };
+
     Result captureSdFilesystem(Handle fs_root, u64 domain_table,
                                Service* ro, Handle fs_process);
     void closeSdFilesystem();
@@ -170,6 +218,19 @@ class LayeredFsInstallation {
     Result removeStagedCode();
 
     void deleteCacheFile(const char* sd_path);
+    void recordRetiredTable(u64 address, u64 size);
+    bool collectActiveMounts(const LayeredFsSnapshot* incoming,
+                             u64 skip_persistent_pid, bool include_games,
+                             LayeredFs::MountedView* mounts,
+                             size_t* out_count) const;
+    Result publishSnapshotInternal(Handle storage, s64 pointer_offset,
+                                   s64 data_offset, FsStorage* base,
+                                   LayeredFsSnapshot* snapshot,
+                                   bool persistent);
+    Result publishMountTableOnly(Handle storage, s64 pointer_offset,
+                                 s64 data_offset,
+                                 const LayeredFs::MountedView* mounts,
+                                 size_t mount_count);
     Result requestResidentOperation(Handle storage, s64 pointer_offset,
                                     s64 data_offset, u64 kind,
                                     const LayeredFs::ResidentContext* desired);
@@ -198,9 +259,15 @@ class LayeredFsInstallation {
     bool reuses_region_ = false;
     u64 region_size_ = 0;
     bool sd_pinned_ = false;
-    u64 next_version_address_ = 0;
+    LayeredFs::VersionArena arena_ = {};
+    u64 next_cache_id_ = 0;
     u64 current_context_address_ = 0;
+    u64 active_table_address_ = 0;
+    u64 active_table_size_ = 0;
     LayeredFsSnapshot* versions_ = nullptr;
+    LayeredFsSnapshot* persistent_versions_ = nullptr;
+    LayeredFsSnapshot* retired_versions_ = nullptr;
+    RetiredExtent* retired_extents_ = nullptr;
     bool publication_disabled_ = false;
     bool prepared_ = false;
     bool tail_installed_ = false;

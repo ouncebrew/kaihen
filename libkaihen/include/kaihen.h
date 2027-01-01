@@ -265,6 +265,14 @@ NX_INLINE Result henGetFilesystemProcess(Service* s, Handle* out) {
     );
 }
 
+/// Re-scans /kaihen/contents/<program_id>/ on the SD card for a Switch 2
+/// system applet (04000000000010xx) and refreshes (or removes) its active
+/// RomFS LayeredFS view without restarting the console or reloading HEN.
+/// Protocol version 16.
+NX_INLINE Result henReloadTitleView(Service* s, u64 program_id) {
+    return serviceDispatchIn(s, HenHomebrewCommand_ReloadTitleView, program_id);
+}
+
 /// Gets a borrowed FS-identity SM session by COPY. The caller owns its
 /// kernel handle but must not send SM Initialize or Close on this session.
 NX_INLINE Result henGetServiceManager(Service* s, Handle* out) {

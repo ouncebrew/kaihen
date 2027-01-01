@@ -509,6 +509,102 @@ int main() {
     layeredfsRetireStorage(&native);
     assert(!LayeredFs::lookupStorage(&other_bindings, &native));
     assert(root.binding_state == 0);
+
+    // Switch 2 system applet RomFS: exact-ID binding, live ReloadTitleView
+    // swap without dereferencing retired v1 memory, unmount back to stock,
+    // and strict lazy-bind for pre-boot applets (such as qlaunch).
+    constexpr std::uint64_t SettingsAppletId = 0x040000000000100eull;
+    constexpr std::uint64_t QlaunchAppletId = 0x0400000000001000ull;
+    constexpr std::uint64_t UnmoddedSw2AppletId = 0x0400000000001005ull;
+    const std::uint8_t v1_bytes[] = {'V', '1', '!', '!'};
+    const std::uint8_t v2_bytes[] = {'V', '2', 'O', 'K'};
+    LayeredFs::MemorySource v1_src = {v1_bytes, sizeof(v1_bytes)};
+    LayeredFs::MemorySource v2_src = {v2_bytes, sizeof(v2_bytes)};
+    const LayeredFs::Segment v1_seg = {
+        0x184, 4, 0, &v1_src, LayeredFs::readMemorySource,
+    };
+    const LayeredFs::Segment v2_seg = {
+        0x184, 4, 0, &v2_src, LayeredFs::readMemorySource,
+    };
+    LayeredFs::MountedView applet_v1 = {
+        {0x200, 0x200, &v1_seg, 1, nullptr, nullptr},
+        &identity, 1, SettingsAppletId,
+    };
+    const LayeredFs::MountedView applet_v2 = {
+        {0x200, 0x240, &v2_seg, 1, nullptr, nullptr},
+        &identity, 1, SettingsAppletId,
+    };
+    LayeredFs::StorageBindingTable applet_bindings = {};
+    LayeredFs::ResidentContext applet_ctx_v1 = {
+        nativeRead, countedNativeSize, &applet_v1, 1, 0, 0, 0, 0,
+        &applet_bindings,
+    };
+    LayeredFs::ResidentContext applet_ctx_v2 = {
+        nativeRead, countedNativeSize, &applet_v2, 1, 0, 0, 0, 0,
+        &applet_bindings,
+    };
+    LayeredFs::ResidentContext applet_ctx_empty = {
+        nativeRead, countedNativeSize, nullptr, 0, 0, 0, 0, 0,
+        &applet_bindings,
+    };
+    root.active = &applet_ctx_v1;
+    root.fallback = &applet_ctx_empty;
+    counted_size_calls = 0;
+
+    // Unmodded Switch 2 applet never triggers original_size on open or read.
+    backing[5] = UnmoddedSw2AppletId;
+    layeredfsBindOpenResult(0, &output_slot);
+    assert(counted_size_calls == 0);
+    assert(layeredfsReadDispatch(&native, 0x184, &native_buffer, 4) == 0);
+    assert(std::memcmp(native_output.data(), "OLD!", 4) == 0);
+    assert(counted_size_calls == 0);
+    assert(root.binding_state == 0);
+
+    // Modded Settings applet binds on open and serves v1.
+    backing[5] = SettingsAppletId;
+    layeredfsBindOpenResult(0, &output_slot);
+    assert(counted_size_calls == 1);
+    assert(root.binding_state == 1);
+    assert(layeredfsReadDispatch(&native, 0x184, &native_buffer, 4) == 0);
+    assert(std::memcmp(native_output.data(), "V1!!", 4) == 0);
+
+    // Swap active context to v2 and poison v1 memory (simulating arena reuse):
+    // reads and size queries must resolve v2 via original_size without touching v1!
+    root.active = &applet_ctx_v2;
+    std::memset(&applet_v1, 0xdd, sizeof(applet_v1));
+    assert(layeredfsSizeDispatch(&native, &size) == 0 && size == 0x240);
+    assert(layeredfsReadDispatch(&native, 0x184, &native_buffer, 4) == 0);
+    assert(std::memcmp(native_output.data(), "V2OK", 4) == 0);
+
+    // Unmount Settings (empty context): already-bound storage falls back to stock.
+    root.active = &applet_ctx_empty;
+    assert(layeredfsSizeDispatch(&native, &size) == 0 && size == 0x200);
+    assert(layeredfsReadDispatch(&native, 0x184, &native_buffer, 4) == 0);
+    assert(std::memcmp(native_output.data(), "OLD!", 4) == 0);
+    layeredfsRetireStorage(&native);
+    assert(root.binding_state == 0);
+
+    // Pre-boot lazy bind for qlaunch (opened before HEN armed FS).
+    const LayeredFs::MountedView qlaunch_view = {
+        {0x200, 0x200, &v2_seg, 1, nullptr, nullptr},
+        &identity, 1, QlaunchAppletId,
+    };
+    LayeredFs::ResidentContext qlaunch_ctx = {
+        nativeRead, countedNativeSize, &qlaunch_view, 1, 0, 0, 0, 0,
+        &applet_bindings,
+    };
+    root.active = &qlaunch_ctx;
+    backing[5] = QlaunchAppletId;
+    counted_size_calls = 0;
+    assert(!LayeredFs::lookupStorage(&applet_bindings, &native));
+    assert(layeredfsReadDispatch(&native, 0x184, &native_buffer, 4) == 0);
+    assert(std::memcmp(native_output.data(), "V2OK", 4) == 0);
+    assert(counted_size_calls == 1);
+    assert(root.binding_state == 1);
+    assert(LayeredFs::lookupStorage(&applet_bindings, &native) ==
+           &qlaunch_view);
+    layeredfsRetireStorage(&native);
+    assert(root.binding_state == 0);
 #endif
     layeredfsContext = nullptr;
 }

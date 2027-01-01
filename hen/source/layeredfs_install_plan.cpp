@@ -71,10 +71,20 @@ bool readSdCaptureMemory(void* context, u64 address,
 } // namespace
 
 LayeredFsInstallation::~LayeredFsInstallation() {
-    while (versions_) {
-        LayeredFsSnapshot* next = versions_->next;
-        delete versions_;
-        versions_ = next;
+    auto freeSnapshots = [](LayeredFsSnapshot*& list) {
+        while (list) {
+            LayeredFsSnapshot* next = list->next;
+            delete list;
+            list = next;
+        }
+    };
+    freeSnapshots(versions_);
+    freeSnapshots(persistent_versions_);
+    freeSnapshots(retired_versions_);
+    while (retired_extents_) {
+        RetiredExtent* next = retired_extents_->next;
+        delete retired_extents_;
+        retired_extents_ = next;
     }
     closeSdFilesystem();
 }
@@ -218,7 +228,13 @@ Result LayeredFsInstallation::prepare(Service* ro, Handle fs_process,
     }
 
     plan_.heap_source = source;
-    next_version_address_ = source + VersionStartOffset;
+    if (!arena_.reset(source + VersionStartOffset,
+                      HeapExpansion - VersionStartOffset)) {
+        trigger_.reset();
+        return InvalidState;
+    }
+    active_table_address_ = 0;
+    active_table_size_ = 0;
     plan_.expected_heap_size = future_heap_end - plan_.image.heap_base;
     plan_.probe_control = source + BuiltinCodeSize +
                           LAYEREDFS_RESIDENT_PAGE_SIZE;
@@ -882,6 +898,12 @@ Result LayeredFsInstallation::uninstall(Handle storage, s64 pointer_offset,
     carry->sd_interface = plan_.sd_interface;
     // Views that could not be retired first: nothing reads them any more.
     for (const LayeredFsSnapshot* view = versions_; view; view = view->next)
+        deleteCacheFile(view->cache_path);
+    for (const LayeredFsSnapshot* view = persistent_versions_; view;
+         view = view->next)
+        deleteCacheFile(view->cache_path);
+    for (const LayeredFsSnapshot* view = retired_versions_; view;
+         view = view->next)
         deleteCacheFile(view->cache_path);
     return 0;
 }

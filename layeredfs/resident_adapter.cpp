@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 // Copyright 2026 OunceHEN contributors
 #include "resident_adapter.hpp"
+#include "program_id.hpp"
 #include "resident_package.hpp"
 #include "resident_memory_layout.h"
 #include "storage_identity.hpp"
@@ -11,7 +12,7 @@
 
 #include <limits>
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 0)
 extern "C" std::uint32_t layeredfsProbeSetHeapSize(void**, std::uint64_t);
 extern "C" std::uint32_t layeredfsProbeExecute(std::uint64_t, std::uint64_t,
                                                  std::uint64_t);
@@ -92,6 +93,23 @@ const MountedView* findView(const ResidentContext& context, void* storage,
     }
     return nullptr;
 }
+
+#if defined(LAYEREDFS_VERSIONED)
+const MountedView* findActiveSystemView(const ResidentContext& context,
+                                        std::uint64_t program_id,
+                                        std::uint64_t original_size) {
+    if (!context.mounts || !program_id)
+        return nullptr;
+    for (std::size_t index = 0; index < context.mount_count; index++) {
+        const MountedView& mount = context.mounts[index];
+        if (mount.program_id == program_id &&
+            mount.view.original_size == original_size) {
+            return &mount;
+        }
+    }
+    return nullptr;
+}
+#endif
 #endif
 
 } // namespace
@@ -356,6 +374,61 @@ extern "C" void layeredfsRetireStorage(void* storage) {
         LayeredFs::releaseStorage(fallback->bindings, storage))
         LayeredFs::releaseResidentBinding(entry.root);
 }
+
+#if !defined(LAYEREDFS_BOOTSTRAP_ONLY)
+static const LayeredFs::MountedView* resolveActiveMount(
+    LayeredFs::ResidentRoot* root,
+    const LayeredFs::ResidentContext& context,
+    void* storage) {
+    const LayeredFs::MountedView* mount = nullptr;
+#if defined(LAYEREDFS_BUILTIN)
+    mount = LayeredFs::lookupRomfsMount(context.romfs_mounts, storage);
+    if (mount) return mount;
+#endif
+    std::uint64_t bound_pid = 0;
+    std::uint64_t bound_orig_size = 0;
+    mount = LayeredFs::lookupStorageDetails(
+        context.bindings, storage, &bound_pid, &bound_orig_size);
+    if (mount) {
+        // Switch 2 system applets resolve against the latest published
+        // context using the recorded original_size (without dereferencing
+        // the binding's mount pointer), so live ReloadTitleView updates or
+        // unmounts take effect atomically and retired views can be reclaimed
+        // safely once in_flight reaches zero.
+        if (LayeredFs::isSystemAppletProgramId(bound_pid)) {
+            return LayeredFs::findActiveSystemView(
+                context, bound_pid, bound_orig_size);
+        }
+        return mount;
+    }
+
+    // Strict vtable-guarded lazy bind for pre-boot Switch 2 system applets
+    // (such as qlaunch) whose RomFS opened before HEN armed FS.
+    if (!root || !context.bindings || !context.mount_count ||
+        (__atomic_load_n(&root->binding_state, __ATOMIC_ACQUIRE) &
+         LayeredFs::ResidentBindingsFrozen))
+        return nullptr;
+
+    const std::uint64_t program_id = storageOwnerProgramId(storage);
+    if (!LayeredFs::isSystemAppletProgramId(program_id) ||
+        !LayeredFs::hasMountForProgram(context.mounts, context.mount_count,
+                                       program_id))
+        return nullptr;
+
+    std::uint64_t original_size = 0;
+    if (context.original_size(storage, &original_size))
+        return nullptr;
+    mount = LayeredFs::findView(context, storage, original_size, program_id);
+    if (!mount)
+        return nullptr;
+    if (LayeredFs::reserveResidentBinding(root)) {
+        if (!LayeredFs::tryBindStorage(context.bindings, storage,
+                                       program_id, mount))
+            LayeredFs::releaseResidentBinding(root);
+    }
+    return mount;
+}
+#endif
 #endif
 
 extern "C" std::uint32_t layeredfsReadMemorySource(
@@ -367,7 +440,7 @@ extern "C" std::uint32_t layeredfsReadMemorySource(
 // game may retain a mounted RomFS object across launches and only issue Read.
 #if !defined(LAYEREDFS_VERSIONED)
 static std::uint32_t runProbe(const LayeredFs::ResidentContext& context) {
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 0)
     constexpr std::uint64_t ReadyMarker = 0x4b48464c4d415030ull;
     constexpr std::uint64_t CleaningMarker = 0x4b48464c4d415031ull;
     constexpr std::uint64_t PreparedMarker = 0x4b48464c4d415032ull;
@@ -510,13 +583,10 @@ extern "C" std::uint32_t layeredfsReadDispatch(
     }
 
 #if defined(LAYEREDFS_VERSIONED)
-    // The successful-open hook did the identity and signature work.
-    // An unbound storage uses the native path without another size query.
-    const LayeredFs::MountedView* mount = nullptr;
-#if defined(LAYEREDFS_BUILTIN)
-    mount = LayeredFs::lookupRomfsMount(context->romfs_mounts, storage);
-#endif
-    if (!mount) mount = LayeredFs::lookupStorage(context->bindings, storage);
+    // The open hook handles newly opened storages; resolveActiveMount also
+    // resolves live-reloaded system applets and lazily binds pre-boot applets.
+    const LayeredFs::MountedView* mount = resolveActiveMount(
+        entry.root, *context, storage);
 #else
     std::uint64_t original_size = 0;
     if (context->original_size(storage, &original_size))
@@ -572,11 +642,8 @@ extern "C" std::uint32_t layeredfsSizeDispatch(void* storage,
         return 0xd401;
 
 #if defined(LAYEREDFS_VERSIONED)
-    const LayeredFs::MountedView* mount = nullptr;
-#if defined(LAYEREDFS_BUILTIN)
-    mount = LayeredFs::lookupRomfsMount(context->romfs_mounts, storage);
-#endif
-    if (!mount) mount = LayeredFs::lookupStorage(context->bindings, storage);
+    const LayeredFs::MountedView* mount = resolveActiveMount(
+        entry.root, *context, storage);
     if (mount) {
         *out_size = mount->view.virtual_size;
         return 0;

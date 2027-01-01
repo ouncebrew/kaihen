@@ -23,6 +23,7 @@
 #include <new>
 
 #include "layeredfs_install_plan.hpp"
+#include "../../layeredfs/program_id.hpp"
 #include "../../layeredfs/romfs_compose.hpp"
 #include "../../layeredfs/romfs_image.hpp"
 #include "../../layeredfs/romfs_list.hpp"
@@ -327,7 +328,8 @@ Result nameRangeFiles(LayeredFsInstallation& installation, u64 program_id,
                       const ModSources& sources, LayeredFsSnapshot& snapshot) {
     const int length = std::snprintf(
         snapshot.cache_path, sizeof(snapshot.cache_path), "%s/%016lx-%lx.bin",
-        LayeredFsMetadataCacheDirectory, program_id, snapshot.remote_address);
+        LayeredFsMetadataCacheDirectory, program_id,
+        installation.nextCacheId());
     if (length <= 0 || static_cast<size_t>(length) >= sizeof(snapshot.cache_path))
         return InvalidInput;
     const Result result = installation.writeMetadataCache(
@@ -398,11 +400,12 @@ bool copyMount(const u8* bytes, size_t byte_count, u64 remote_address,
     return true;
 }
 
-/// Packs the ranges into the FS-addressed view bytes.
-Result packView(const LayeredFsInstallation& installation,
+/// Packs the ranges into the FS-addressed view bytes, allocating the FS heap
+/// extent once the exact serialized byte size is known.
+Result packView(LayeredFsInstallation& installation,
                 const LayeredFsPreparedRomfs& prepared, u64 virtual_size,
                 const LayeredFs::OverlayRangeSpec* ranges, size_t range_count,
-                u64 fs_data_address, LayeredFsSnapshot& snapshot) {
+                u64 min_heap_reserve, LayeredFsSnapshot& snapshot) {
     const LayeredFs::QualifiedFsImage& image = installation.plan()->image;
     const LayeredFs::OverlaySetSpec spec = {
         prepared.original_size,
@@ -413,16 +416,22 @@ Result packView(const LayeredFsInstallation& installation,
     };
     snapshot.byte_count = LayeredFs::overlaySetSize(spec);
     if (!snapshot.byte_count) return InvalidInput;
+    const bool persistent =
+        LayeredFs::isSystemAppletProgramId(snapshot.program_id);
+    if (!installation.allocateSnapshotExtent(
+            snapshot.byte_count, persistent, min_heap_reserve,
+            &snapshot.remote_address, &snapshot.remote_size))
+        return NoMemory;
     snapshot.bytes = static_cast<u8*>(std::malloc(snapshot.byte_count));
     if (!snapshot.bytes) return NoMemory;
     if (!LayeredFs::buildOverlaySet(
-            snapshot.bytes, snapshot.byte_count, fs_data_address,
+            snapshot.bytes, snapshot.byte_count, snapshot.remote_address,
             image.text_base + image.plan->callable_original_read.entry,
             image.text_base + image.plan->callable_original_size.entry,
             installation.residentEntry(LayeredFs::ResidentEntry::MemoryRead),
             spec))
         return InvalidInput;
-    if (!copyMount(snapshot.bytes, snapshot.byte_count, fs_data_address,
+    if (!copyMount(snapshot.bytes, snapshot.byte_count, snapshot.remote_address,
                    &snapshot.mount))
         return InvalidInput;
     return 0;
@@ -441,9 +450,9 @@ Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
                               bool image_replaces,
                               const LayeredFsPreparedRomfs& prepared,
                               FsStorage* base,
-                              u64 fs_data_address,
+                              u64 min_heap_reserve,
                               LayeredFsSnapshot** output) {
-    if (!output || *output || !fs_data_address || !program_id ||
+    if (!output || *output || !program_id ||
         !base || !serviceIsActive(&base->s))
         return InvalidInput;
     const LayeredFsInstallPlan* install = installation.plan();
@@ -451,8 +460,8 @@ Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
 
     auto* snapshot = new (std::nothrow) LayeredFsSnapshot;
     if (!snapshot) return NoMemory;
-    snapshot->program_id = LayeredFs::baseApplicationId(program_id);
-    snapshot->remote_address = fs_data_address;
+    snapshot->program_id = LayeredFs::isSystemAppletProgramId(program_id)
+        ? program_id : LayeredFs::baseApplicationId(program_id);
     // Without an image nothing replaces the game's RomFS.
     const bool replaces = image_layout && image_replaces;
     LayeredFsLooseCatalog image;
@@ -528,7 +537,7 @@ Result buildLayeredFsSnapshot(LayeredFsInstallation& installation,
     }
     if (R_SUCCEEDED(result)) {
         result = packView(installation, prepared, virtual_size, ranges,
-                          range_count, fs_data_address, *snapshot);
+                          range_count, min_heap_reserve, *snapshot);
     }
     std::free(named.ranges);
     if (R_FAILED(result)) {

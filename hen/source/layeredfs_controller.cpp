@@ -52,6 +52,12 @@ constexpr u64 ModuleFoldersRetryNs = 1000000000ull;
 constexpr Result ProcessNotFound = MAKERESULT(15, 1);
 constexpr Result OverlayRetireBusy =
     MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+constexpr size_t MaxSystemPremountTitles = 12;
+constexpr s32 MaxSystemContentRecords = 8;
+/// Keep FS heap headroom reserved for games when pre-mounting or live-reloading
+/// system applet views.
+constexpr u64 SystemPremountHeapReserve = 0x200000;
+constexpr u64 SystemReloadHeapReserve = 0x100000;
 
 enum OverlayStage : u32 {
     OverlayStage_None,
@@ -224,15 +230,19 @@ bool LayeredFsController::handoffReady() const {
 }
 
 void LayeredFsController::retireViews() {
-    if (!installation_ || !overlay_process_id_) return;
+    if (!installation_) return;
     const ounce::RetainedMemoryConfig& memory = game_.memoryChannel();
-    for (u32 attempt = 0; attempt < ReloadRetireAttempts; attempt++) {
-        if (attempt) svcSleepThread(ReloadRetryNs);
-        const Result result = installation_->retireLooseSnapshots(
-            memory.storage, memory.pointer_offset, memory.data_offset);
-        if (R_SUCCEEDED(result)) overlay_process_id_ = 0;
-        if (result != OverlayRetireBusy) return;
+    if (overlay_process_id_) {
+        for (u32 attempt = 0; attempt < ReloadRetireAttempts; attempt++) {
+            if (attempt) svcSleepThread(ReloadRetryNs);
+            const Result result = installation_->retireGameSnapshots(
+                memory.storage, memory.pointer_offset, memory.data_offset);
+            if (R_SUCCEEDED(result)) overlay_process_id_ = 0;
+            if (result != OverlayRetireBusy) break;
+        }
     }
+    (void)installation_->reclaimRetiredVersions(
+        memory.storage, memory.pointer_offset, memory.data_offset);
 }
 
 Result LayeredFsController::remove(HenLayeredFsCarry* carry, bool* changed) {
@@ -319,7 +329,10 @@ bool LayeredFsController::installing() const {
 }
 
 void LayeredFsController::retireExitedOverlay() {
-    if (!installation_ || !overlay_process_id_) return;
+    if (!installation_) return;
+    const bool needs_exit_retire = overlay_process_id_ != 0;
+    const bool needs_reclaim = installation_->hasRetiredWork();
+    if (!needs_exit_retire && !needs_reclaim) return;
     // A launch that waits for the parked Loader keeps PM from answering.
     if (game_.holdsLoader()) return;
     if (status_.phase != HenLayeredFsPhase_Ready &&
@@ -330,25 +343,33 @@ void LayeredFsController::retireExitedOverlay() {
     if (now < next_overlay_exit_check_) return;
     next_overlay_exit_check_ = now + armNsToTicks(OverlayExitPollNs);
 
-    u64 program_id = 0;
-    if (pmdmntGetProgramId(&program_id, overlay_process_id_) !=
-        ProcessNotFound)
-        return;
-
     const ounce::RetainedMemoryConfig& memory = game_.memoryChannel();
-    const Result result = installation_->retireLooseSnapshots(
-        memory.storage, memory.pointer_offset, memory.data_offset);
-    if (R_SUCCEEDED(result)) {
-        overlay_process_id_ = 0;
-    } else if (result != OverlayRetireBusy) {
-        overlay_process_id_ = 0;
-        const HenApplicationLaunchStatus status =
-            application_hook_.status();
-        application_hook_.recordOverlay(
-            OverlayStage_Retire, result, status.overlay_files,
-            false);
+    if (needs_exit_retire) {
+        u64 program_id = 0;
+        if (pmdmntGetProgramId(&program_id, overlay_process_id_) ==
+            ProcessNotFound) {
+            const Result result = installation_->retireGameSnapshots(
+                memory.storage, memory.pointer_offset, memory.data_offset);
+            if (R_SUCCEEDED(result)) {
+                overlay_process_id_ = 0;
+            } else if (result != OverlayRetireBusy) {
+                overlay_process_id_ = 0;
+                const HenApplicationLaunchStatus status =
+                    application_hook_.status();
+                application_hook_.recordOverlay(
+                    OverlayStage_Retire, result, status.overlay_files,
+                    false);
+            }
+            checkHealth();
+            return;
+        }
     }
-    checkHealth();
+
+    if (needs_reclaim && status_.phase == HenLayeredFsPhase_Ready) {
+        (void)installation_->reclaimRetiredVersions(
+            memory.storage, memory.pointer_offset, memory.data_offset);
+        checkHealth();
+    }
 }
 
 Result LayeredFsController::prepareApplicationOverlay(u64 program_id) {
@@ -405,11 +426,20 @@ Result LayeredFsController::prepareApplicationOverlay(u64 program_id) {
 
     application_hook_.recordOverlay(
         OverlayStage_BuildSnapshot, 0, file_count);
+    // Reclaim any retired applet or previous-game extents before allocating
+    // the launching game's snapshot.
+    const Result reclaim_rc = installation_->reclaimRetiredVersions(
+        channel.storage, channel.pointer_offset, channel.data_offset);
+    if (!installation_->memoryChannelSafe()) {
+        checkHealth(reclaim_rc);
+        return R_FAILED(reclaim_rc) ? reclaim_rc
+                                    : MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    }
     LayeredFsSnapshot* snapshot = nullptr;
     result = buildLayeredFsSnapshot(
         *installation_, program_id, *resources.catalog,
         has_image ? &image : nullptr, image_replaces, prepared,
-        &resources.base, installation_->nextVersionAddress(), &snapshot);
+        &resources.base, 0x2000, &snapshot);
     if (R_FAILED(result)) return result;
     if (armGetSystemTick() >= deadline) {
         installation_->discardSnapshot(snapshot);
@@ -457,6 +487,225 @@ Result LayeredFsController::openGameRomfs(GameMemory& memory,
         }
     }
     return result;
+}
+
+/// Opens a Switch 2 system applet's stock native RomFS via NCM + fsp-srv
+/// cmd 206 (OpenDataStorageByPath, filesystem_type=1). Path-backed storages
+/// bypass the open_current/open_program/open_indexed hooks, so reloading an
+/// already-mounted applet always reads its unmodified base RomFS.
+Result LayeredFsController::openSystemRomfs(u64 program_id,
+                                            FsStorage* storage) {
+    if (!storage || fs_root_ == INVALID_HANDLE ||
+        !LayeredFs::isSystemAppletProgramId(program_id))
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    if (sm_session_ == INVALID_HANDLE)
+        return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    *storage = {};
+
+    Service root = {};
+    serviceCreate(&root, fs_root_);
+    root.own_handle = false;
+
+    Handle ncm_handle = INVALID_HANDLE;
+    R_TRY(sm_proxy_.openService("ncm", &ncm_handle));
+    Service ncm = {};
+    serviceCreate(&ncm, ncm_handle);
+
+    const u8 sys_storage_id = static_cast<u8>(NcmStorageId_BuiltInSystem);
+    NcmContentMetaDatabase database = {};
+    NcmContentStorage content_storage = {};
+    Result result = serviceDispatchIn(&ncm, 5, sys_storage_id,
+        .out_num_objects = 1,
+        .out_objects = &database.s);
+    if (R_SUCCEEDED(result)) {
+        result = serviceDispatchIn(&ncm, 4, sys_storage_id,
+            .out_num_objects = 1,
+            .out_objects = &content_storage.s);
+    }
+
+    NcmContentMetaKey meta_key = {};
+    if (R_SUCCEEDED(result)) {
+        result = ncmContentMetaDatabaseGetLatestContentMetaKey(
+            &database, &meta_key, program_id);
+    }
+
+    NcmContentInfo infos[MaxSystemContentRecords] = {};
+    s32 info_count = 0;
+    if (R_SUCCEEDED(result)) {
+        result = ncmContentMetaDatabaseListContentInfo(
+            &database, &info_count, infos, MaxSystemContentRecords,
+            &meta_key, 0);
+    }
+
+    bool opened = false;
+    if (R_SUCCEEDED(result) && info_count > 0 &&
+        info_count <= MaxSystemContentRecords) {
+        result = MAKERESULT(Module_Libnx, LibnxError_NotFound);
+        for (s32 index = 0; index < info_count; index++) {
+            if (infos[index].content_type != NcmContentType_Program ||
+                infos[index].id_offset != 0)
+                continue;
+            char path[FS_MAX_PATH] = {};
+            const Result path_rc = ncmContentStorageGetPath(
+                &content_storage, path, sizeof(path),
+                &infos[index].content_id);
+            if (R_FAILED(path_rc)) {
+                result = path_rc;
+                continue;
+            }
+            const u8 attr = static_cast<u8>(infos[index].attr & 15);
+            const struct {
+                u8 attributes;
+                u8 pad[3];
+                u32 filesystem_type;
+            } input = {attr, {}, 1};
+            static_assert(sizeof(input) == 8);
+            result = serviceDispatchIn(&root, 206, input,
+                .buffer_attrs = {SfBufferAttr_HipcPointer | SfBufferAttr_In},
+                .buffers = {{path, sizeof(path)}},
+                .out_num_objects = 1,
+                .out_objects = &storage->s);
+            if (R_SUCCEEDED(result)) {
+                opened = true;
+                break;
+            }
+        }
+    }
+
+    if (serviceIsActive(&content_storage.s))
+        ncmContentStorageClose(&content_storage);
+    if (serviceIsActive(&database.s))
+        ncmContentMetaDatabaseClose(&database);
+    serviceClose(&ncm);
+    return opened ? 0 : (R_FAILED(result) ? result :
+        MAKERESULT(Module_Libnx, LibnxError_NotFound));
+}
+
+Result LayeredFsController::reloadSystemTitleView(u64 program_id) {
+    if (!LayeredFs::isSystemAppletProgramId(program_id))
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    if (status_.phase != HenLayeredFsPhase_Ready || !installation_)
+        return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    if (application_hook_.holdingLaunch())
+        return KAIHEN_RESULT_PLUGIN_BUSY;
+    return reloadSystemTitleViewInternal(program_id, SystemReloadHeapReserve);
+}
+
+Result LayeredFsController::reloadSystemTitleViewInternal(
+    u64 program_id, u64 min_heap_reserve) {
+    if (status_.phase != HenLayeredFsPhase_Ready || !installation_ ||
+        !LayeredFs::isSystemAppletProgramId(program_id))
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+
+    const ounce::RetainedMemoryConfig& memory = game_.memoryChannel();
+    const Result pre_reclaim = installation_->reclaimRetiredVersions(
+        memory.storage, memory.pointer_offset, memory.data_offset);
+    if (!installation_->memoryChannelSafe()) {
+        checkHealth(pre_reclaim);
+        return R_FAILED(pre_reclaim) ? pre_reclaim
+                                     : MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    }
+
+    OverlayPreparationResources resources;
+    resources.catalog = new (std::nothrow) LayeredFsLooseCatalog;
+    if (!resources.catalog)
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+
+    const LayeredFs::SdTreeScanResult scan =
+        installation_->scanLooseFiles(program_id, resources.catalog);
+    if (scan.status != LayeredFs::SdTreeScanStatus::Success)
+        return scan.fs_result ? scan.fs_result :
+            MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    const u32 file_count = static_cast<u32>(resources.catalog->count());
+    LayeredFs::RomfsImageLayout image = {};
+    const bool has_image = installation_->describeRomfsImage(program_id,
+                                                             &image);
+    const bool image_replaces =
+        has_image && installation_->romfsImageReplaces(program_id);
+
+    // If all RomFS mods were removed from SD, unmount this applet's persistent
+    // view cleanly while preserving every other active view.
+    if (!file_count && !has_image) {
+        const Result rc = installation_->removePersistentView(
+            memory.storage, memory.pointer_offset, memory.data_offset,
+            program_id);
+        Result post_reclaim = 0;
+        if (R_SUCCEEDED(rc)) {
+            post_reclaim = installation_->reclaimRetiredVersions(
+                memory.storage, memory.pointer_offset, memory.data_offset);
+        }
+        checkHealth(R_FAILED(rc) ? rc : post_reclaim);
+        if (!installation_->memoryChannelSafe())
+            return R_FAILED(post_reclaim) ? post_reclaim
+                                          : MAKERESULT(Module_Libnx, LibnxError_BadInput);
+        return rc;
+    }
+
+    // Keep persistent applet views bounded so games always retain room in
+    // MaxMountedViews. Replacing an existing persistent view is always allowed.
+    if (!installation_->hasPersistentView(program_id) &&
+        installation_->persistentViewCount() >= MaxSystemPremountTitles) {
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    }
+
+    // Reserve extra room for the 4 KiB overlay table alongside min_heap_reserve.
+    const u64 snapshot_reserve = min_heap_reserve + 0x2000;
+    if (installation_->remainingVersionBytes() < snapshot_reserve)
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+
+    Result result = openSystemRomfs(program_id, &resources.base);
+    if (R_FAILED(result)) return result;
+
+    LayeredFsPreparedRomfs prepared = {};
+    result = planLayeredFsRomfs(&resources.base, &prepared);
+    if (R_FAILED(result)) return result;
+
+    LayeredFsSnapshot* snapshot = nullptr;
+    result = buildLayeredFsSnapshot(
+        *installation_, program_id, *resources.catalog,
+        has_image ? &image : nullptr, image_replaces, prepared,
+        &resources.base, snapshot_reserve, &snapshot);
+    if (R_FAILED(result)) return result;
+
+    result = installation_->publishPersistentSnapshot(
+        memory.storage, memory.pointer_offset, memory.data_offset,
+        &resources.base, snapshot);
+    Result post_reclaim = 0;
+    if (R_SUCCEEDED(result)) {
+        post_reclaim = installation_->reclaimRetiredVersions(
+            memory.storage, memory.pointer_offset, memory.data_offset);
+    }
+    checkHealth(R_FAILED(result) ? result : post_reclaim);
+    if (!installation_->memoryChannelSafe())
+        return R_FAILED(post_reclaim) ? post_reclaim
+                                      : MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    return result;
+}
+
+void LayeredFsController::premountSystemTitles() {
+    if (system_premounted_ || status_.phase != HenLayeredFsPhase_Ready ||
+        !installation_)
+        return;
+    system_premounted_ = true;
+
+    constexpr size_t MaxSystemModScanFolders = 32;
+    u64 ids[MaxSystemModScanFolders] = {};
+    size_t count = 0;
+    if (R_FAILED(installation_->listSystemModFolders(
+            ids, MaxSystemModScanFolders, &count)))
+        return;
+
+    for (size_t index = 0; index < count; index++) {
+        if (status_.phase != HenLayeredFsPhase_Ready) break;
+        if (installation_->persistentViewCount() >= MaxSystemPremountTitles)
+            break;
+        if (installation_->remainingVersionBytes() < SystemPremountHeapReserve)
+            break;
+        // A failing or ExeFS-only applet mod folder is skipped without
+        // blocking remaining applets or game arming.
+        (void)reloadSystemTitleViewInternal(ids[index],
+                                            SystemPremountHeapReserve);
+    }
 }
 
 Result LayeredFsController::prepareInstallation() {
@@ -532,7 +781,7 @@ void LayeredFsController::disable(HenLayeredFsDisabledReason reason,
 /// After Ready, failures only clear flags in the installation. This turns
 /// them into the status: an untrusted memory channel is Unsafe, as at boot;
 /// a stopped publication disables mods.
-void LayeredFsController::checkHealth() {
+void LayeredFsController::checkHealth(Result failure_result) {
     if (!installation_) return;
     if (status_.phase != HenLayeredFsPhase_Ready &&
         status_.phase != HenLayeredFsPhase_Disabled)
@@ -544,7 +793,8 @@ void LayeredFsController::checkHealth() {
     }
     if (installation_->publicationDisabled()) {
         disable(HenLayeredFsDisabledReason_PublicationFailed,
-                         application_hook_.status().overlay_result);
+                failure_result ? failure_result
+                               : application_hook_.status().overlay_result);
     }
 }
 
@@ -702,6 +952,7 @@ void LayeredFsController::stepInstallation() {
                 status_.codefs_binding_table =
                     plan->codefs_binding_table;
                 status_.phase = HenLayeredFsPhase_Ready;
+                premountSystemTitles();
                 writeStatusFile();
             }
         }

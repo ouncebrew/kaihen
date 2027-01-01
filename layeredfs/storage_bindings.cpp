@@ -86,8 +86,9 @@ std::uint64_t baseApplicationId(std::uint64_t program_id) {
 }
 
 std::uint64_t contentsFolderId(std::uint64_t program_id) {
-    if (!isApplicationProgramId(program_id)) return 0;
-    return program_id & ~0xfffull;
+    if (isApplicationProgramId(program_id)) return program_id & ~0xfffull;
+    if (isSystemAppletProgramId(program_id)) return program_id;
+    return 0;
 }
 
 bool hasMountForProgram(const MountedView* mounts, std::size_t mount_count,
@@ -117,26 +118,57 @@ bool bindStorage(StorageBindingTable* table, void* storage,
         return false;
 
     __atomic_store_n(&entry->mount, mount, __ATOMIC_RELAXED);
-    entry->program_id = program_id;
+    __atomic_store_n(&entry->program_id, program_id, __ATOMIC_RELAXED);
+    __atomic_store_n(&entry->original_size, mount->view.original_size,
+                     __ATOMIC_RELAXED);
     __atomic_store_n(&entry->storage, storage, __ATOMIC_RELEASE);
     __atomic_fetch_add(&table->bound_count, 1, __ATOMIC_RELAXED);
     return true;
 }
 
-const MountedView* lookupStorage(StorageBindingTable* table, void* storage) {
+bool tryBindStorage(StorageBindingTable* table, void* storage,
+                    std::uint64_t program_id, const MountedView* mount) {
+    if (!table || !storage || storage == claimedStorage() ||
+        !program_id || !mount)
+        return false;
+    std::uint32_t unlocked = 0;
+    if (!__atomic_compare_exchange_n(&table->bind_lock, &unlocked, 1u, false,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        return false;
+    const bool bound = bindStorage(table, storage, program_id, mount);
+    __atomic_store_n(&table->bind_lock, 0u, __ATOMIC_RELEASE);
+    return bound;
+}
+
+const MountedView* lookupStorageDetails(StorageBindingTable* table,
+                                        void* storage,
+                                        std::uint64_t* out_program_id,
+                                        std::uint64_t* out_original_size) {
     if (!table || !storage)
         return nullptr;
     const std::uint32_t count = reservedSlots(table);
-    for (std::uint32_t index = 0; index < count; index++) {
+    for (std::size_t index = 0; index < count; index++) {
         const StorageBinding& entry = table->entries[index];
         if (__atomic_load_n(&entry.storage, __ATOMIC_ACQUIRE) != storage)
             continue;
         const MountedView* mount =
             __atomic_load_n(&entry.mount, __ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&entry.storage, __ATOMIC_ACQUIRE) == storage)
+        const std::uint64_t pid =
+            __atomic_load_n(&entry.program_id, __ATOMIC_ACQUIRE);
+        const std::uint64_t orig_size =
+            __atomic_load_n(&entry.original_size, __ATOMIC_ACQUIRE);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&entry.storage, __ATOMIC_ACQUIRE) == storage) {
+            if (out_program_id) *out_program_id = pid;
+            if (out_original_size) *out_original_size = orig_size;
             return mount;
+        }
     }
     return nullptr;
+}
+
+const MountedView* lookupStorage(StorageBindingTable* table, void* storage) {
+    return lookupStorageDetails(table, storage, nullptr, nullptr);
 }
 
 bool releaseStorage(StorageBindingTable* table, void* storage) {

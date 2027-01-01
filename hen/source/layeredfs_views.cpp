@@ -19,20 +19,20 @@
 // resident. layeredfs_install_plan.cpp installs the resident itself.
 #include "layeredfs_install_plan.hpp"
 
+#include <new>
+
 #include "layeredfs_heap_channel.hpp"
 #include "layeredfs_heap_layout.hpp"
 #include "layeredfs_snapshot.hpp"
+#include "../../layeredfs/program_id.hpp"
 #include "../../layeredfs/resident_package.hpp"
+#include "../../layeredfs/storage_bindings.hpp"
 
 using namespace LayeredFsHeapLayout;
 
 namespace {
 
-bool alignVersion(u64 value, u64* aligned) {
-    if (value > UINT64_MAX - 0xfff) return false;
-    *aligned = (value + 0xfff) & ~u64(0xfff);
-    return true;
-}
+constexpr Result FsPathNotFound = MAKERESULT(2, 1);
 
 /// Formats the SD path of a part of the title's RomFS image: the image's
 /// file, or the part's file in the image's folder.
@@ -165,63 +165,188 @@ void LayeredFsInstallation::deleteCacheFile(const char* sd_path) {
 
 void LayeredFsInstallation::discardSnapshot(LayeredFsSnapshot* snapshot) {
     if (!snapshot) return;
+    if (snapshot->remote_address && snapshot->remote_size)
+        arena_.free(snapshot->remote_address, snapshot->remote_size);
     deleteCacheFile(snapshot->cache_path);
     delete snapshot;
 }
 
-u64 LayeredFsInstallation::nextVersionAddress() const {
+bool LayeredFsInstallation::allocateSnapshotExtent(
+    size_t bytes, bool persistent, u64 min_free_after,
+    u64* out_address, u64* out_aligned_size) {
+    if (!forwarding_active_ || publication_disabled_) return false;
+    return persistent
+        ? arena_.allocateLow(bytes, min_free_after,
+                             out_address, out_aligned_size)
+        : arena_.allocateHigh(bytes, min_free_after,
+                              out_address, out_aligned_size);
+}
+
+u64 LayeredFsInstallation::remainingVersionBytes() const {
     return forwarding_active_ && !publication_disabled_
-        ? next_version_address_ : 0;
+        ? arena_.freeBytes() : 0;
+}
+
+size_t LayeredFsInstallation::persistentViewCount() const {
+    size_t count = 0;
+    for (const LayeredFsSnapshot* p = persistent_versions_; p; p = p->next) {
+        count++;
+    }
+    return count;
+}
+
+bool LayeredFsInstallation::hasPersistentView(u64 program_id) const {
+    for (const LayeredFsSnapshot* p = persistent_versions_; p; p = p->next) {
+        if (p->program_id == program_id) return true;
+    }
+    return false;
+}
+
+Result LayeredFsInstallation::listSystemModFolders(
+    u64* out_ids, size_t capacity, size_t* out_count) {
+    if (!out_ids || !out_count) return InvalidState;
+    *out_count = 0;
+    if (!forwarding_active_ || !serviceIsActive(&sd_.s) || !capacity)
+        return 0;
+
+    auto* entries = new (std::nothrow) FsDirectoryEntry[16];
+    if (!entries) return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+
+    FsDir dir = {};
+    const Result open_rc = fsFsOpenDirectory(
+        &sd_, "/kaihen/contents", FsDirOpenMode_ReadDirs, &dir);
+    if (open_rc == FsPathNotFound) {
+        delete[] entries;
+        return 0;
+    }
+    if (R_FAILED(open_rc)) {
+        delete[] entries;
+        return open_rc;
+    }
+
+    Result read_rc = 0;
+    while (*out_count < capacity) {
+        s64 count = 0;
+        read_rc = fsDirRead(&dir, &count, 16, entries);
+        if (R_FAILED(read_rc) || count <= 0) break;
+        for (s64 i = 0; i < count && *out_count < capacity; i++) {
+            const char* name = entries[i].name;
+            if (__builtin_strlen(name) != 16) continue;
+            u64 id = 0;
+            bool ok = true;
+            for (size_t j = 0; j < 16; j++) {
+                const char c = name[j];
+                u64 digit = 0;
+                if (c >= '0' && c <= '9') digit = static_cast<u64>(c - '0');
+                else if (c >= 'a' && c <= 'f') digit = static_cast<u64>(10 + c - 'a');
+                else if (c >= 'A' && c <= 'F') digit = static_cast<u64>(10 + c - 'A');
+                else { ok = false; break; }
+                id = (id << 4) | digit;
+            }
+            if (!ok || !LayeredFs::isSystemAppletProgramId(id)) continue;
+            bool dup = false;
+            for (size_t k = 0; k < *out_count; k++) {
+                if (out_ids[k] == id) { dup = true; break; }
+            }
+            if (!dup) out_ids[(*out_count)++] = id;
+        }
+    }
+    fsDirClose(&dir);
+    delete[] entries;
+    return read_rc;
+}
+
+void LayeredFsInstallation::recordRetiredTable(u64 address, u64 size) {
+    if (!address || !size) return;
+    auto* node = new (std::nothrow) RetiredExtent;
+    if (!node) return;
+    node->address = address;
+    node->size = size;
+    node->next = retired_extents_;
+    retired_extents_ = node;
+}
+
+bool LayeredFsInstallation::collectActiveMounts(
+    const LayeredFsSnapshot* incoming, u64 skip_persistent_pid,
+    bool include_games, LayeredFs::MountedView* mounts,
+    size_t* out_count) const {
+    size_t mount_count = 0;
+    bool ok = true;
+    auto addUnique = [&](const LayeredFs::MountedView& m) {
+        for (size_t index = 0; index < mount_count; index++) {
+            if (mounts[index].program_id == m.program_id) return;
+        }
+        if (mount_count < LayeredFs::MaxMountedViews) {
+            mounts[mount_count++] = m;
+        } else {
+            ok = false;
+        }
+    };
+    if (incoming) addUnique(incoming->mount);
+    for (const LayeredFsSnapshot* p = persistent_versions_; p; p = p->next) {
+        if (skip_persistent_pid && p->program_id == skip_persistent_pid)
+            continue;
+        addUnique(p->mount);
+    }
+    if (include_games) {
+        for (const LayeredFsSnapshot* g = versions_; g; g = g->next) {
+            addUnique(g->mount);
+        }
+    }
+    *out_count = mount_count;
+    return ok;
 }
 
 Result LayeredFsInstallation::publishLooseSnapshot(
     Handle storage, s64 pointer_offset, s64 data_offset,
     FsStorage* base, LayeredFsSnapshot* snapshot) {
+    return publishSnapshotInternal(storage, pointer_offset, data_offset,
+                                   base, snapshot, false);
+}
+
+Result LayeredFsInstallation::publishPersistentSnapshot(
+    Handle storage, s64 pointer_offset, s64 data_offset,
+    FsStorage* base, LayeredFsSnapshot* snapshot) {
+    return publishSnapshotInternal(storage, pointer_offset, data_offset,
+                                   base, snapshot, true);
+}
+
+Result LayeredFsInstallation::publishSnapshotInternal(
+    Handle storage, s64 pointer_offset, s64 data_offset,
+    FsStorage* base, LayeredFsSnapshot* snapshot, bool persistent) {
     if (!snapshot) return InvalidState;
     if (!forwarding_active_ || publication_disabled_ ||
-        !serviceIsActive(&base->s) || storage == INVALID_HANDLE ||
-        snapshot->remote_address != next_version_address_ ||
-        !snapshot->bytes || !snapshot->byte_count) {
+        !memory_channel_safe_ || !serviceIsActive(&base->s) ||
+        storage == INVALID_HANDLE ||
+        !snapshot->remote_address || !snapshot->remote_size ||
+        !snapshot->bytes || !snapshot->byte_count ||
+        snapshot->byte_count > snapshot->remote_size) {
         discardSnapshot(snapshot);
         return InvalidState;
     }
 
     LayeredFs::MountedView mounts[LayeredFs::MaxMountedViews] = {};
     size_t mount_count = 0;
-    mounts[mount_count++] = snapshot->mount;
-    for (const LayeredFsSnapshot* old = versions_; old; old = old->next) {
-        bool already_selected = false;
-        for (size_t index = 0; index < mount_count; index++) {
-            if (mounts[index].program_id == old->program_id)
-                already_selected = true;
-        }
-        if (already_selected) continue;
-        if (mount_count == LayeredFs::MaxMountedViews) {
-            discardSnapshot(snapshot);
-            return InvalidState;
-        }
-        mounts[mount_count++] = old->mount;
+    if (!collectActiveMounts(snapshot, persistent ? snapshot->program_id : 0,
+                             true, mounts, &mount_count) ||
+        !mount_count) {
+        discardSnapshot(snapshot);
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
 
     const size_t table_size = LayeredFs::overlayTableSize(mount_count);
     u64 table_address = 0;
-    u64 next_address = 0;
-    const u64 region_end = plan_.heap_source + HeapExpansion;
+    u64 table_aligned_size = 0;
     if (!table_size ||
-        snapshot->remote_address > region_end ||
-        snapshot->byte_count > region_end - snapshot->remote_address ||
-        !alignVersion(snapshot->remote_address + snapshot->byte_count,
-                      &table_address) ||
-        table_address > region_end ||
-        table_size > region_end - table_address ||
-        !alignVersion(table_address + table_size, &next_address) ||
-        next_address > region_end) {
+        !arena_.allocateLow(table_size, 0, &table_address,
+                            &table_aligned_size)) {
         discardSnapshot(snapshot);
-        return InvalidState;
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
 
     auto* table = static_cast<u8*>(__builtin_malloc(table_size));
     if (!table) {
+        arena_.free(table_address, table_aligned_size);
         discardSnapshot(snapshot);
         return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
@@ -247,14 +372,12 @@ Result LayeredFsInstallation::publishLooseSnapshot(
     }
     if (!built) {
         __builtin_free(table);
+        arena_.free(table_address, table_aligned_size);
         discardSnapshot(snapshot);
         return InvalidState;
     }
 
     Result result = 0;
-    // Reserve the entire span before any write. Partial writes can never be
-    // reused because another FS worker may observe a later request.
-    next_version_address_ = next_address;
     LayeredFsHeapChannel writer(storage, pointer_offset, data_offset);
     result = writer.begin();
     const bool writer_started = R_SUCCEEDED(result);
@@ -316,6 +439,7 @@ Result LayeredFsInstallation::publishLooseSnapshot(
     }
 
     if (!request_may_be_visible) {
+        arena_.free(table_address, table_aligned_size);
         discardSnapshot(snapshot);
         return result;
     }
@@ -335,23 +459,311 @@ Result LayeredFsInstallation::publishLooseSnapshot(
     }
 
     // A request can finish after its triggering call failed. Keep all file
-    // references on uncertainty; a later reader may still use this view.
+    // references and arena extents pinned on uncertainty.
     if (R_FAILED(result) || R_FAILED(observation) ||
         after.completed != request || after.result ||
         after.active != targets.desired) {
         publication_disabled_ = true;
-        snapshot->next = versions_;
-        versions_ = snapshot;
+        recordRetiredTable(table_address, table_aligned_size);
+        __builtin_free(snapshot->bytes);
+        snapshot->bytes = nullptr;
+        snapshot->byte_count = 0;
+        snapshot->next = retired_versions_;
+        retired_versions_ = snapshot;
         return R_FAILED(result) ? result :
             R_FAILED(observation) ? observation :
             R_FAILED(trigger_result) ? trigger_result : InvalidState;
     }
+    recordRetiredTable(active_table_address_, active_table_size_);
+    active_table_address_ = table_address;
+    active_table_size_ = table_aligned_size;
     current_context_address_ = table_address;
-    snapshot->next = versions_;
-    versions_ = snapshot;
+    if (persistent) {
+        LayeredFsSnapshot** cursor = &persistent_versions_;
+        while (*cursor) {
+            if ((*cursor)->program_id == snapshot->program_id) {
+                LayeredFsSnapshot* old = *cursor;
+                *cursor = old->next;
+                old->next = retired_versions_;
+                retired_versions_ = old;
+                break;
+            }
+            cursor = &(*cursor)->next;
+        }
+        snapshot->next = persistent_versions_;
+        persistent_versions_ = snapshot;
+    } else {
+        snapshot->next = versions_;
+        versions_ = snapshot;
+    }
     __builtin_free(snapshot->bytes);
     snapshot->bytes = nullptr;
     snapshot->byte_count = 0;
+    return 0;
+}
+
+Result LayeredFsInstallation::publishMountTableOnly(
+    Handle storage, s64 pointer_offset, s64 data_offset,
+    const LayeredFs::MountedView* mounts, size_t mount_count) {
+    if (!forwarding_active_ || publication_disabled_ ||
+        !memory_channel_safe_ || !trigger_ || storage == INVALID_HANDLE)
+        return InvalidState;
+
+    if (!mount_count) {
+        const auto* fallback = reinterpret_cast<const LayeredFs::ResidentContext*>(
+            static_cast<uintptr_t>(plan_.heap_source + DataOffset));
+        const Result rc = requestResidentOperation(
+            storage, pointer_offset, data_offset,
+            LayeredFs::ResidentRequestPublish, fallback);
+        if (R_SUCCEEDED(rc)) {
+            recordRetiredTable(active_table_address_, active_table_size_);
+            active_table_address_ = 0;
+            active_table_size_ = 0;
+        }
+        return rc;
+    }
+
+    const size_t table_size = LayeredFs::overlayTableSize(mount_count);
+    u64 table_address = 0;
+    u64 table_aligned_size = 0;
+    if (!table_size ||
+        !arena_.allocateLow(table_size, 0, &table_address,
+                            &table_aligned_size)) {
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    }
+
+    auto* table = static_cast<u8*>(__builtin_malloc(table_size));
+    if (!table) {
+        arena_.free(table_address, table_aligned_size);
+        return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    }
+
+    const u64 text_base = plan_.image.text_base;
+    const LayeredFs::FsPlan& fs = *plan_.image.plan;
+    const bool built = LayeredFs::buildOverlayTable(
+        table, table_size, table_address,
+        text_base + fs.callable_original_read.entry,
+        text_base + fs.callable_original_size.entry,
+        mounts, mount_count);
+    if (built) {
+        const auto bindings = reinterpret_cast<LayeredFs::StorageBindingTable*>(
+            static_cast<uintptr_t>(plan_.heap_source + StorageBindingsOffset));
+        const auto romfs_mounts =
+            reinterpret_cast<LayeredFs::RomfsMountBindingTable*>(
+                static_cast<uintptr_t>(plan_.romfs_binding_table));
+        __builtin_memcpy(
+            table + offsetof(LayeredFs::ResidentContext, bindings),
+            &bindings, sizeof(bindings));
+        __builtin_memcpy(
+            table + offsetof(LayeredFs::ResidentContext, romfs_mounts),
+            &romfs_mounts, sizeof(romfs_mounts));
+    }
+    if (!built) {
+        __builtin_free(table);
+        arena_.free(table_address, table_aligned_size);
+        return InvalidState;
+    }
+
+    LayeredFsHeapChannel writer(storage, pointer_offset, data_offset);
+    Result result = writer.begin();
+    const bool started = R_SUCCEEDED(result);
+    if (R_SUCCEEDED(result))
+        result = stageVersionBytes(writer, table_address, table, table_size);
+    __builtin_free(table);
+    const Result restore = started ? writer.restore() : 0;
+    if (R_FAILED(restore)) {
+        memory_channel_safe_ = false;
+        if (R_SUCCEEDED(result)) result = restore;
+    }
+    if (R_FAILED(result)) {
+        arena_.free(table_address, table_aligned_size);
+        return result;
+    }
+
+    const auto* desired = reinterpret_cast<const LayeredFs::ResidentContext*>(
+        static_cast<uintptr_t>(table_address));
+    result = requestResidentOperation(storage, pointer_offset, data_offset,
+                                      LayeredFs::ResidentRequestPublish,
+                                      desired);
+    if (R_SUCCEEDED(result)) {
+        recordRetiredTable(active_table_address_, active_table_size_);
+        active_table_address_ = table_address;
+        active_table_size_ = table_aligned_size;
+    } else {
+        recordRetiredTable(table_address, table_aligned_size);
+    }
+    return result;
+}
+
+Result LayeredFsInstallation::removePersistentView(
+    Handle storage, s64 pointer_offset, s64 data_offset, u64 program_id) {
+    LayeredFsSnapshot** found = nullptr;
+    for (LayeredFsSnapshot** cursor = &persistent_versions_; *cursor;
+         cursor = &(*cursor)->next) {
+        if ((*cursor)->program_id == program_id) {
+            found = cursor;
+            break;
+        }
+    }
+    if (!found) return 0;
+
+    LayeredFs::MountedView mounts[LayeredFs::MaxMountedViews] = {};
+    size_t mount_count = 0;
+    collectActiveMounts(nullptr, program_id, true, mounts, &mount_count);
+    const Result rc = publishMountTableOnly(
+        storage, pointer_offset, data_offset, mounts, mount_count);
+    if (R_SUCCEEDED(rc)) {
+        LayeredFsSnapshot* removed = *found;
+        *found = removed->next;
+        removed->next = retired_versions_;
+        retired_versions_ = removed;
+    }
+    return rc;
+}
+
+Result LayeredFsInstallation::retireGameSnapshots(
+    Handle storage, s64 pointer_offset, s64 data_offset) {
+    // Preserve the full Freeze/Quiesce/reset fast path when no persistent
+    // applet views or pending retired extents exist. If a previously unmounted
+    // system applet still holds a live StorageBinding, Freeze returns busy;
+    // fall through to the non-freezing publish + reclaim path.
+    if (!persistent_versions_ && !retired_versions_ && !retired_extents_) {
+        const Result fast_rc = retireLooseSnapshots(
+            storage, pointer_offset, data_offset);
+        if (R_SUCCEEDED(fast_rc) || publication_disabled_) return fast_rc;
+    }
+    if (!versions_) {
+        return reclaimRetiredVersions(storage, pointer_offset, data_offset);
+    }
+
+    LayeredFs::MountedView mounts[LayeredFs::MaxMountedViews] = {};
+    size_t mount_count = 0;
+    collectActiveMounts(nullptr, 0, false, mounts, &mount_count);
+    const Result rc = publishMountTableOnly(
+        storage, pointer_offset, data_offset, mounts, mount_count);
+    if (R_SUCCEEDED(rc)) {
+        while (versions_) {
+            LayeredFsSnapshot* next = versions_->next;
+            versions_->next = retired_versions_;
+            retired_versions_ = versions_;
+            versions_ = next;
+        }
+        (void)reclaimRetiredVersions(storage, pointer_offset, data_offset);
+    }
+    return rc;
+}
+
+Result LayeredFsInstallation::reclaimRetiredVersions(
+    Handle storage, s64 pointer_offset, s64 data_offset) {
+    if (!retired_versions_ && !retired_extents_) return 0;
+    if (!forwarding_active_ || publication_disabled_ ||
+        !memory_channel_safe_ || storage == INVALID_HANDLE)
+        return 0;
+
+    auto* bindings = new (std::nothrow) LayeredFs::StorageBindingTable;
+    if (!bindings) return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+
+    const u64 in_flight_address = plan_.heap_source + DataOffset +
+        VersionRootOffset + offsetof(LayeredFs::ResidentRoot, in_flight);
+    const u64 bindings_address = plan_.heap_source + StorageBindingsOffset;
+
+    bool quiescent = false;
+    Result result = 0;
+    for (unsigned attempt = 0; attempt < 5; attempt++) {
+        if (attempt) svcSleepThread(1000000);
+        u64 in_flight = 1;
+        LayeredFsHeapChannel reader(storage, pointer_offset, data_offset);
+        result = reader.begin();
+        const bool started = R_SUCCEEDED(result);
+        if (R_SUCCEEDED(result))
+            result = reader.read(in_flight_address, &in_flight,
+                                 sizeof(in_flight));
+        if (R_SUCCEEDED(result) && in_flight == 0) {
+            result = reader.read(bindings_address, bindings, sizeof(*bindings));
+            if (R_SUCCEEDED(result)) quiescent = true;
+        }
+        const Result restore = started ? reader.restore() : 0;
+        if (R_FAILED(restore)) {
+            memory_channel_safe_ = false;
+            if (R_SUCCEEDED(result)) result = restore;
+        }
+        if (R_FAILED(result) || quiescent) break;
+    }
+
+    if (R_FAILED(result) || !quiescent) {
+        delete bindings;
+        return result;
+    }
+
+    const u32 slot_count = bindings->next_slot < LayeredFs::MaxStorageBindings
+        ? bindings->next_slot
+        : static_cast<u32>(LayeredFs::MaxStorageBindings);
+    const void* claimed = reinterpret_cast<const void*>(
+        static_cast<uintptr_t>(1));
+    for (u32 i = 0; i < slot_count; i++) {
+        if (bindings->entries[i].storage == claimed) {
+            // A slot is mid-bind or mid-retire; retry on the next pass.
+            delete bindings;
+            return 0;
+        }
+    }
+
+    auto tableExtentInUse = [&](u64 address, u64 size) -> bool {
+        const u64 end = address + size;
+        for (u32 i = 0; i < slot_count; i++) {
+            const LayeredFs::StorageBinding& entry = bindings->entries[i];
+            if (!entry.storage) continue;
+            // System applets resolve from root->active via original_size and
+            // never dereference entry.mount after Publish + in_flight == 0.
+            if (LayeredFs::isSystemAppletProgramId(entry.program_id)) continue;
+            const u64 mount_addr = reinterpret_cast<u64>(entry.mount);
+            if (mount_addr >= address && mount_addr < end) return true;
+        }
+        return false;
+    };
+
+    auto snapshotInUse = [&](const LayeredFsSnapshot* snap) -> bool {
+        if (LayeredFs::isSystemAppletProgramId(snap->program_id)) return false;
+        for (u32 i = 0; i < slot_count; i++) {
+            const LayeredFs::StorageBinding& entry = bindings->entries[i];
+            if (!entry.storage) continue;
+            if (LayeredFs::isSystemAppletProgramId(entry.program_id)) continue;
+            if (entry.program_id == snap->program_id ||
+                LayeredFs::baseApplicationId(entry.program_id) ==
+                    snap->program_id) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    RetiredExtent** ext_cursor = &retired_extents_;
+    while (*ext_cursor) {
+        RetiredExtent* ext = *ext_cursor;
+        if (!tableExtentInUse(ext->address, ext->size)) {
+            *ext_cursor = ext->next;
+            arena_.free(ext->address, ext->size);
+            delete ext;
+        } else {
+            ext_cursor = &ext->next;
+        }
+    }
+
+    LayeredFsSnapshot** snap_cursor = &retired_versions_;
+    while (*snap_cursor) {
+        LayeredFsSnapshot* snap = *snap_cursor;
+        if (!snapshotInUse(snap)) {
+            *snap_cursor = snap->next;
+            if (snap->remote_address && snap->remote_size)
+                arena_.free(snap->remote_address, snap->remote_size);
+            deleteCacheFile(snap->cache_path);
+            delete snap;
+        } else {
+            snap_cursor = &snap->next;
+        }
+    }
+
+    delete bindings;
     return 0;
 }
 
@@ -489,7 +901,21 @@ Result LayeredFsInstallation::retireLooseSnapshots(
             delete versions_;
             versions_ = next;
         }
-        next_version_address_ = plan_.heap_source + VersionStartOffset;
+        while (retired_versions_) {
+            LayeredFsSnapshot* next = retired_versions_->next;
+            deleteCacheFile(retired_versions_->cache_path);
+            delete retired_versions_;
+            retired_versions_ = next;
+        }
+        while (retired_extents_) {
+            RetiredExtent* next = retired_extents_->next;
+            delete retired_extents_;
+            retired_extents_ = next;
+        }
+        arena_.reset(plan_.heap_source + VersionStartOffset,
+                     HeapExpansion - VersionStartOffset);
+        active_table_address_ = 0;
+        active_table_size_ = 0;
     }
 
     const Result thaw = requestResidentOperation(
